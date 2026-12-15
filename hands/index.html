@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hands in the air</title>
+<meta name="claude:search" content="A phone camera page where your bare hands control floating 3D objects: pinch your thumb and index finger in the air to grab a ball, cube, donut or cone, move it, push it away or pull it closer, throw it, and pinch with both hands to resize it. Hand tracking runs on the phone with MediaPipe; the 3D is drawn with three.js over the live camera.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#1b1410;color:#fbefe1;font:16px/1.5 system-ui,sans-serif}
+button{font:600 15px system-ui,sans-serif;min-height:44px;padding:0 16px;border:0;border-radius:22px;cursor:pointer;background:rgba(20,14,10,.72);color:#fff;backdrop-filter:blur(6px)}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+video,canvas{position:fixed;inset:0;width:100%;height:100%}
+video{object-fit:cover}
+video.mirror{transform:scaleX(-1)}
+#start{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:#1b1410;overflow:auto}
+#start>div{max-width:440px}
+#start h1{font-size:34px;line-height:1.05;margin:0 0 12px}
+#start ol{padding-left:20px;margin:0 0 18px}
+#start li{margin-bottom:6px}
+#start a{color:#ffb27a}
+#go{font-size:17px;min-height:50px;padding:0 28px;background:#ff8a3d;color:#1b1410}
+#go:disabled{opacity:.5}
+#msg{margin-top:12px;color:#ffcf9f;font-size:15px}
+#bar{position:fixed;z-index:10;top:0;left:0;right:0;display:none;justify-content:space-between;gap:8px;padding:12px;padding-top:max(12px,env(safe-area-inset-top))}
+#bar div{display:flex;gap:8px}
+#status{position:fixed;z-index:10;left:12px;right:12px;bottom:max(14px,env(safe-area-inset-bottom));text-align:center;font-size:15px;text-shadow:0 1px 3px #000;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","mp":"https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs"}}</script>
+</head>
+<body>
+<video id="cam" playsinline muted></video>
+<canvas id="gl"></canvas>
+<canvas id="hud"></canvas>
+
+<div id="bar">
+  <button id="back" type="button">Exit</button>
+  <div><button id="flip" type="button">Switch camera</button><button id="reset" type="button">Reset</button></div>
+</div>
+<div id="status"></div>
+
+<div id="start"><div>
+  <h1>Use your hands in the air</h1>
+  <ol>
+    <li><b>Pinch</b> your thumb and index finger together near a floating object to grab it.</li>
+    <li>Move your hand to move it. Bring your hand closer to the camera to pull it in, farther to push it away.</li>
+    <li>Open your fingers to let go. Flick your hand as you let go to throw it.</li>
+    <li>Pinch the same object with <b>both hands</b> and pull them apart to make it bigger.</li>
+  </ol>
+  <p>Hold the phone in one hand and keep your other hand 30–60 cm in front of the back camera. Or prop the phone up, switch to the front camera and use both hands.</p>
+  <button id="go" type="button">Start camera</button>
+  <p id="msg" role="status"></p>
+  <p style="font-size:14px;color:#cdb9a5">The camera picture stays on your phone. Hand tracking runs on the phone, and nothing is uploaded.</p>
+  <p><a href="../ar/">← AR furniture</a> · <a href="../">VR room</a></p>
+</div></div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const $=id=>document.getElementById(id);
+const video=$('cam'),hud=$('hud'),ctx=hud.getContext('2d'),msg=$('msg'),status=$('status');
+let front=false,landmarker=null,stream=null,lastT=-1,running=false;
+
+// ---------- 3D scene ----------
+const renderer=new THREE.WebGLRenderer({canvas:$('gl'),alpha:true,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(60,1,0.1,50);
+scene.add(new THREE.HemisphereLight(0xfff8ee,0x5a4a3a,1.6));
+const sun=new THREE.DirectionalLight(0xffffff,1.6);sun.position.set(2,4,3);scene.add(sun);
+
+const defs=[
+  ['Ball',new THREE.SphereGeometry(0.45,40,24),'#ff8a3d',[-1.1,0.9,-5]],
+  ['Cube',new THREE.BoxGeometry(0.7,0.7,0.7),'#2d8ee0',[1.1,0.9,-5]],
+  ['Donut',new THREE.TorusGeometry(0.38,0.16,20,48),'#ffcf3f',[-1.1,-0.9,-5]],
+  ['Cone',new THREE.ConeGeometry(0.42,0.85,32),'#3fae6a',[1.1,-0.9,-5]],
+];
+const objs=defs.map(([name,geo,col,p])=>{
+  const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:col,roughness:.45,metalness:.05}));
+  m.userData={name,home:new THREE.Vector3(...p),vel:new THREE.Vector3(),held:null,spin:Math.random()*0.01+0.005};
+  m.position.copy(m.userData.home);scene.add(m);return m;
+});
+const reset=()=>objs.forEach(o=>{o.position.copy(o.userData.home);o.scale.setScalar(1);o.userData.vel.set(0,0,0);o.userData.held=null});
+
+const fit=()=>{
+  const w=innerWidth,h=innerHeight,d=Math.min(devicePixelRatio,2);
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+  hud.width=w*d;hud.height=h*d;ctx.setTransform(d,0,0,d,0,0);
+};
+addEventListener('resize',fit);fit();
+
+// ---------- helpers ----------
+const rc=new THREE.Raycaster(),ndc=new THREE.Vector2(),tmp=new THREE.Vector3();
+const rayAt=(x,y)=>{ndc.set(x/innerWidth*2-1,-(y/innerHeight)*2+1);rc.setFromCamera(ndc,camera);return rc};
+const screenOf=o=>{tmp.copy(o.position).project(camera);return{x:(tmp.x+1)/2*innerWidth,y:(1-tmp.y)/2*innerHeight}};
+const screenRadius=o=>{const r=o.geometry.boundingSphere||(o.geometry.computeBoundingSphere(),o.geometry.boundingSphere);
+  const d=camera.position.distanceTo(o.position);return r.radius*o.scale.x/(d*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)))*innerHeight/2};
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const pickAt=p=>{
+  const h=rayAt(p.x,p.y).intersectObjects(objs)[0];if(h)return h.object;
+  let best=null,bd=Infinity;
+  for(const o of objs){const s=screenOf(o),d=dist(s,p),r=screenRadius(o)*1.5+30;if(d<r&&d<bd){bd=d;best=o}}
+  return best;
+};
+const BOUND={x:5,y:4,zMin:-14,zMax:-1.6};
+const clampPos=o=>{const p=o.position;p.x=THREE.MathUtils.clamp(p.x,-BOUND.x,BOUND.x);p.y=THREE.MathUtils.clamp(p.y,-BOUND.y,BOUND.y);p.z=THREE.MathUtils.clamp(p.z,BOUND.zMin,BOUND.zMax)};
+
+// ---------- hand logic (screen-space points) ----------
+const hands={};   // key -> state
+function step(list){
+  const seen=new Set();
+  for(const {key,pts} of list){
+    seen.add(key);
+    const H=hands[key]||(hands[key]={pinch:false,obj:null,p:null,hist:[]});
+    const size=dist(pts[0],pts[9])||1,gap=dist(pts[4],pts[8])/size;
+    const raw={x:(pts[4].x+pts[8].x)/2,y:(pts[4].y+pts[8].y)/2};
+    H.p=H.p?{x:H.p.x*0.45+raw.x*0.55,y:H.p.y*0.45+raw.y*0.55}:raw;H.size=H.size?H.size*0.7+size*0.3:size;H.pts=pts;
+    const was=H.pinch;H.pinch=was?gap<0.42:gap<0.26;
+    if(H.pinch&&!was)grab(key,H);
+    if(!H.pinch&&was)release(H);
+    if(H.pinch&&H.obj)drag(key,H);
+    H.hist.push({x:H.obj?H.obj.position.x:0,y:H.obj?H.obj.position.y:0,z:H.obj?H.obj.position.z:0,t:performance.now()});if(H.hist.length>6)H.hist.shift();
+  }
+  for(const k in hands)if(!seen.has(k)){release(hands[k]);delete hands[k]}
+}
+function grab(key,H){
+  const o=pickAt(H.p);if(!o)return;
+  H.obj=o;H.hist=[];o.userData.vel.set(0,0,0);
+  const other=Object.entries(hands).find(([k,h])=>k!==key&&h.obj===o&&h.pinch);
+  if(other){const oh=other[1];H.two={with:other[0],d0:dist(H.p,oh.p),s0:o.scale.x};oh.two={with:key,d0:H.two.d0,s0:o.scale.x};return}
+  H.d0=camera.position.distanceTo(o.position);H.size0=H.size;
+  const sp=screenOf(o);H.off={x:sp.x-H.p.x,y:sp.y-H.p.y};
+}
+function drag(key,H){
+  const o=H.obj;
+  if(H.two){const oh=hands[H.two.with];
+    if(oh&&oh.pinch&&oh.obj===o){if(key<H.two.with){const s=THREE.MathUtils.clamp(H.two.s0*dist(H.p,oh.p)/Math.max(H.two.d0,20),0.3,3);o.scale.setScalar(s)}return}
+    H.two=null;H.d0=camera.position.distanceTo(o.position);H.size0=H.size;const sp=screenOf(o);H.off={x:sp.x-H.p.x,y:sp.y-H.p.y};
+  }
+  const d=THREE.MathUtils.clamp(H.d0*H.size0/H.size,2,13);
+  const target=rayAt(H.p.x+H.off.x,H.p.y+H.off.y).ray.at(d,new THREE.Vector3());
+  o.position.lerp(target,0.6);clampPos(o);
+}
+function release(H){
+  if(H.obj&&!H.two&&H.hist.length>=3){
+    const a=H.hist[0],b=H.hist[H.hist.length-1],dt=Math.max((b.t-a.t)/1000,0.016);
+    H.obj.userData.vel.set((b.x-a.x)/dt,(b.y-a.y)/dt,(b.z-a.z)/dt).clampLength(0,9);
+  }
+  H.obj=null;H.two=null;H.pinch=false;
+}
+
+// ---------- drawing ----------
+const BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function drawHands(){
+  ctx.clearRect(0,0,innerWidth,innerHeight);
+  for(const k in hands){const H=hands[k],P=H.pts;if(!P)continue;
+    ctx.lineWidth=3;ctx.strokeStyle='rgba(255,255,255,.75)';ctx.beginPath();
+    for(const [a,b] of BONES){ctx.moveTo(P[a].x,P[a].y);ctx.lineTo(P[b].x,P[b].y)}ctx.stroke();
+    ctx.fillStyle='#fff';for(const p of P){ctx.beginPath();ctx.arc(p.x,p.y,3.5,0,7);ctx.fill()}
+    ctx.beginPath();ctx.arc(H.p.x,H.p.y,H.pinch?16:12,0,7);
+    if(H.pinch){ctx.fillStyle=H.obj?'#ff8a3d':'rgba(255,138,61,.5)';ctx.fill()}else{ctx.strokeStyle='#ff8a3d';ctx.lineWidth=3;ctx.stroke()}
+  }
+}
+
+// ---------- per-frame ----------
+const toScreen=lm=>{
+  const vw=video.videoWidth,vh=video.videoHeight,W=innerWidth,H=innerHeight,s=Math.max(W/vw,H/vh);
+  let x=lm.x*vw*s+(W-vw*s)/2;if(front)x=W-x;return{x,y:lm.y*vh*s+(H-vh*s)/2};
+};
+let lastFrame=performance.now();
+function loop(now){
+  if(!running)return;requestAnimationFrame(loop);
+  const dt=Math.min((now-lastFrame)/1000,0.05);lastFrame=now;
+  if(landmarker&&video.readyState>=2&&video.currentTime!==lastT){
+    lastT=video.currentTime;
+    const r=landmarker.detectForVideo(video,now);const hs=r.handedness||r.handednesses||[];
+    step((r.landmarks||[]).map((lm,i)=>({key:(hs[i]&&hs[i][0]&&hs[i][0].categoryName)||('h'+i),pts:lm.map(toScreen)})));
+    const n=(r.landmarks||[]).length;
+    status.textContent=n?(Object.values(hands).some(h=>h.obj)?'Holding':'Pinch near an object to grab it'):'Show your hand to the camera';
+  }
+  const held=new Set(Object.values(hands).map(h=>h.obj).filter(Boolean));
+  for(const o of objs){
+    const u=o.userData;
+    o.material.emissive.set(held.has(o)?0x553311:0x000000);
+    if(!held.has(o)){
+      o.rotation.y+=u.spin;o.rotation.x+=u.spin*0.5;
+      if(u.vel.lengthSq()>1e-4){o.position.addScaledVector(u.vel,dt);u.vel.multiplyScalar(Math.pow(0.12,dt));
+        const p=o.position;
+        if(Math.abs(p.x)>BOUND.x)u.vel.x*=-0.6;if(Math.abs(p.y)>BOUND.y)u.vel.y*=-0.6;if(p.z<BOUND.zMin||p.z>BOUND.zMax)u.vel.z*=-0.6;
+        clampPos(o);}
+    }
+  }
+  renderer.render(scene,camera);drawHands();
+}
+
+// ---------- camera + model ----------
+async function openCam(){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:front?'user':'environment',width:{ideal:1280},height:{ideal:720}}});
+  video.srcObject=stream;video.classList.toggle('mirror',front);await video.play();
+}
+async function fetchModel(url){
+  const res=await fetch(url);if(!res.ok)throw new Error('model download failed ('+res.status+')');
+  const total=+res.headers.get('content-length')||0,reader=res.body.getReader(),parts=[];let got=0;
+  for(;;){const {done,value}=await reader.read();if(done)break;parts.push(value);got+=value.length;
+    msg.textContent=`Downloading hand model: ${(got/1048576).toFixed(1)}${total?' of '+(total/1048576).toFixed(1):''} MB`}
+  const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length}return buf;
+}
+async function loadModel(){
+  msg.textContent='Loading hand tracking…';
+  const {FilesetResolver,HandLandmarker}=await import('mp');
+  const [files,model]=await Promise.all([
+    FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm'),
+    fetchModel('https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task')]);
+  msg.textContent='Starting hand tracking…';
+  const opts=d=>({baseOptions:{modelAssetBuffer:model,delegate:d},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:0.5,minTrackingConfidence:0.5});
+  try{landmarker=await HandLandmarker.createFromOptions(files,opts('GPU'))}
+  catch(e){landmarker=await HandLandmarker.createFromOptions(files,opts('CPU'))}
+}
+
+$('go').addEventListener('click',async()=>{
+  $('go').disabled=true;msg.textContent='Asking for the camera…';
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('This browser cannot open the camera here. Open the page directly in Chrome.');
+    await openCam();
+    if(!landmarker)await loadModel();
+    $('start').style.display='none';$('bar').style.display='flex';msg.textContent='';
+    running=true;lastFrame=performance.now();requestAnimationFrame(loop);
+  }catch(e){
+    msg.textContent=(e&&e.name==='NotAllowedError')?'Camera permission was blocked. Allow the camera for this site in Chrome settings, then try again.':'Could not start: '+(e&&e.message||e);
+  }finally{$('go').disabled=false}
+});
+$('flip').addEventListener('click',async()=>{front=!front;try{await openCam()}catch(e){front=!front;status.textContent='Could not switch camera'}});
+$('reset').addEventListener('click',reset);
+$('back').addEventListener('click',()=>{running=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
+  for(const k in hands)delete hands[k];ctx.clearRect(0,0,innerWidth,innerHeight);
+  $('bar').style.display='none';status.textContent='';$('start').style.display='grid'});
+
+window.__hands={step,objs,hands,camera,render:()=>{renderer.render(scene,camera);drawHands()}};
+</script>
+</body>
+</html>
