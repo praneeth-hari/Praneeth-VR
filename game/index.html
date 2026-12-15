@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Balloon pop</title>
+<meta name="claude:search" content="A hand-gesture arcade game for a phone camera: balloons float up over the live camera picture and you pop them by poking them with your fingertip in the air. Golden balloons give bonus points, bombs cost a life, and a round lasts 60 seconds with combos and a saved best score. Hand tracking runs on the phone with MediaPipe.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#3a1d5c;color:#fff;font:16px/1.5 system-ui,sans-serif}
+h1,h2,.big,#hud{font-family:'Baloo 2',system-ui,sans-serif}
+button{font:800 17px 'Baloo 2',system-ui,sans-serif;min-height:48px;padding:0 26px;border:0;border-radius:24px;cursor:pointer;background:#ffcf3f;color:#3a1d5c}
+button.ghost{background:rgba(255,255,255,.16);color:#fff}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+button:disabled{opacity:.5}
+video,canvas{position:fixed;inset:0;width:100%;height:100%}
+video{object-fit:cover;filter:saturate(.9) brightness(.85)}
+video.mirror{transform:scaleX(-1)}
+.screen{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;overflow:auto;background:radial-gradient(circle at 30% 20%,#7b3fb0,#3a1d5c 70%)}
+.screen>div{max-width:420px;text-align:center}
+.screen h1{font-size:48px;line-height:1;margin:0 0 10px;color:#ffcf3f}
+.screen h2{font-size:30px;line-height:1.1;margin:0 0 6px}
+.screen ul{text-align:left;padding-left:20px;margin:14px 0 18px}
+.screen li{margin-bottom:6px}
+.row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.big{font-size:72px;line-height:1;color:#ffcf3f;margin:8px 0}
+#msg{margin-top:12px;color:#ffd9a8;font-size:15px;min-height:1.5em}
+.screen a{color:#ffcf3f}
+#over{display:none;background:rgba(58,29,92,.88)}
+#hud{position:fixed;z-index:10;top:0;left:0;right:0;display:none;justify-content:space-between;align-items:center;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top));font-size:26px;font-weight:800;text-shadow:0 2px 6px rgba(0,0,0,.6)}
+#hud .t{color:#ffcf3f}
+#count{position:fixed;z-index:12;inset:0;display:none;place-items:center;font:800 140px 'Baloo 2',system-ui,sans-serif;color:#ffcf3f;text-shadow:0 4px 20px rgba(0,0,0,.5);pointer-events:none}
+#quit{position:fixed;z-index:11;left:12px;bottom:max(12px,env(safe-area-inset-bottom));display:none;min-height:40px;font-size:15px;padding:0 16px}
+</style>
+<script type="importmap">{"imports":{"mp":"https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs"}}</script>
+</head>
+<body>
+<video id="cam" playsinline muted></video>
+<canvas id="cv"></canvas>
+<div id="hud"><span id="score">0</span><span id="lives">❤❤❤</span><span class="t" id="time">60</span></div>
+<div id="count"></div>
+<button id="quit" class="ghost" type="button">Quit</button>
+
+<div id="start" class="screen"><div>
+  <h1>Balloon pop</h1>
+  <p>Poke the balloons with your fingertip, in the air.</p>
+  <ul>
+    <li>Pop a balloon: <b>+1</b>. Pop several in a row for combo points.</li>
+    <li>Golden balloon: <b>+5</b>.</li>
+    <li>Black bomb: <b>don't touch!</b> You lose a heart. Lose all three and the game ends.</li>
+    <li>You have 60 seconds.</li>
+  </ul>
+  <p style="font-size:15px">Best setup: prop the phone up, step back so both your hands are in view, and use the <b>front camera</b>.</p>
+  <div class="row">
+    <button id="go" type="button">Play</button>
+    <button id="cambtn" class="ghost" type="button">Camera: front</button>
+  </div>
+  <p id="msg" role="status"></p>
+  <p id="best1" style="font-size:15px"></p>
+  <p style="font-size:14px"><a href="../hands/">Hands page</a> · <a href="../ar/">AR furniture</a> · <a href="../">VR room</a></p>
+</div></div>
+
+<div id="over" class="screen"><div>
+  <h2 id="otitle">Time's up!</h2>
+  <div class="big" id="final">0</div>
+  <p id="best2"></p>
+  <div class="row"><button id="again" type="button">Play again</button><button id="menu" class="ghost" type="button">Menu</button></div>
+</div></div>
+
+<script type="module">
+const $=id=>document.getElementById(id);
+const video=$('cam'),cv=$('cv'),ctx=cv.getContext('2d'),msg=$('msg');
+let W=0,H=0,S=1;
+const fit=()=>{const d=Math.min(devicePixelRatio,2);W=innerWidth;H=innerHeight;S=Math.min(W,H)/400;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0)};
+addEventListener('resize',fit);fit();
+
+let front=true,stream=null,landmarker=null,lastT=-1;
+const store={get(){try{return +localStorage.getItem('balloonBest')||0}catch(e){return 0}},set(v){try{localStorage.setItem('balloonBest',v)}catch(e){}}};
+const showBest=()=>{const b=store.get();$('best1').textContent=b?`Best score: ${b}`:''};showBest();
+
+// ---------- sound ----------
+let ac=null;
+const tone=(f0,f1,dur,type='sine',vol=0.25)=>{if(!ac)return;const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
+  o.type=type;o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+dur);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur)};
+const noise=(dur,vol=0.35)=>{if(!ac)return;const n=ac.sampleRate*dur,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);
+  for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3);const s=ac.createBufferSource(),g=ac.createGain();g.gain.value=vol;s.buffer=b;s.connect(g).connect(ac.destination);s.start()};
+const sPop=c=>{noise(0.12);tone(500+Math.min(c,8)*80,180,0.12,'triangle',0.18)};
+const sGold=()=>{tone(660,1320,0.25,'triangle',0.2);setTimeout(()=>tone(990,1980,0.25,'triangle',0.15),80)};
+const sBomb=()=>{noise(0.5,0.6);tone(140,40,0.5,'sawtooth',0.25)};
+
+// ---------- game state ----------
+const COLORS=['#ff4d6d','#ff8a3d','#3fa9f5','#5ad17a','#b06cf0','#ff6fc8','#29d3c4'];
+let balloons=[],parts=[],texts=[],score=0,lives=3,timeLeft=60,combo=0,lastPop=0,spawnT=0,playing=false,elapsed=0;
+const tips=[];   // fingertip positions this frame
+const trails={}; // per tip key: recent points for drawing
+
+function spawn(){
+  const k=Math.random(),type=k<0.07?'gold':k<0.2?'bomb':'ball';
+  const r=(type==='bomb'?30:36+Math.random()*12)*S;
+  const speed=(70+Math.random()*50+elapsed*1.6)*S*(type==='gold'?1.5:1);
+  balloons.push({type,r,x:r+Math.random()*(W-2*r),y:H+r*1.3,vy:-speed,ph:Math.random()*6,sw:(8+Math.random()*14)*S,
+    col:type==='gold'?'#ffcf3f':type==='bomb'?'#222':COLORS[Math.floor(Math.random()*COLORS.length)],x0:0});
+  balloons[balloons.length-1].x0=balloons[balloons.length-1].x;
+}
+function burst(b,n=14){for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,v=(120+Math.random()*220)*S;
+  parts.push({x:b.x,y:b.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:0.6+Math.random()*0.3,t:0,col:b.col,s:(3+Math.random()*5)*S})}}
+const float=(x,y,txt,col)=>texts.push({x,y,txt,col,t:0});
+
+function pop(b,now){
+  b.dead=true;
+  if(b.type==='bomb'){
+    lives--;combo=0;sBomb();burst({...b,col:'#ff5a2a'},26);float(b.x,b.y,'BOOM!','#ff5a2a');
+    if(navigator.vibrate)try{navigator.vibrate(200)}catch(e){}
+    if(lives<=0)end('Out of hearts!');return;
+  }
+  combo=now-lastPop<1200?combo+1:1;lastPop=now;
+  const pts=b.type==='gold'?5:1+Math.floor((combo-1)/4);
+  score+=pts;b.type==='gold'?sGold():sPop(combo);burst(b);
+  float(b.x,b.y,`+${pts}${combo>=3?'  x'+combo:''}`,b.type==='gold'?'#ffcf3f':'#fff');
+}
+
+function update(dt,now){
+  if(playing){
+    elapsed+=dt;timeLeft-=dt;if(timeLeft<=0){timeLeft=0;end("Time's up!")}
+    spawnT-=dt;if(spawnT<=0){spawn();spawnT=Math.max(0.32,0.95-elapsed*0.011)*(0.7+Math.random()*0.6)}
+  }
+  for(const b of balloons){b.y+=b.vy*dt;b.ph+=dt*1.6;b.x=b.x0+Math.sin(b.ph)*b.sw;
+    if(playing&&!b.dead)for(const t of tips)if(Math.hypot(t.x-b.x,t.y-b.y)<b.r*1.05+10*S){pop(b,now);break}
+    if(b.y<-b.r*3)b.dead=true}
+  balloons=balloons.filter(b=>!b.dead);
+  for(const p of parts){p.t+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=600*S*dt;p.vx*=0.98}
+  parts=parts.filter(p=>p.t<p.life);
+  for(const t of texts)t.t+=dt;texts=texts.filter(t=>t.t<0.9);
+}
+
+// ---------- drawing ----------
+function drawBalloon(b){
+  const {x,y,r}=b;
+  if(b.type==='bomb'){
+    ctx.fillStyle='#1b1b1f';ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
+    ctx.fillStyle='#444';ctx.fillRect(x-r*0.22,y-r*1.18,r*0.44,r*0.3);
+    ctx.strokeStyle='#c9a26b';ctx.lineWidth=3*S;ctx.beginPath();ctx.moveTo(x,y-r*1.18);ctx.quadraticCurveTo(x+r*0.4,y-r*1.6,x+r*0.2,y-r*1.8);ctx.stroke();
+    const f=0.6+0.4*Math.sin(performance.now()/60);ctx.fillStyle=`rgba(255,${150+f*90|0},40,${f})`;ctx.beginPath();ctx.arc(x+r*0.2,y-r*1.8,6*S*f+3,0,7);ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.25)';ctx.beginPath();ctx.ellipse(x-r*0.35,y-r*0.35,r*0.22,r*0.14,-0.6,0,7);ctx.fill();
+    ctx.strokeStyle='#ff4d4d';ctx.lineWidth=2.5*S;ctx.beginPath();ctx.moveTo(x-r*.3,y-r*.05);ctx.lineTo(x+r*.3,y+r*.35);ctx.moveTo(x+r*.3,y-r*.05);ctx.lineTo(x-r*.3,y+r*.35);ctx.stroke();
+    return;
+  }
+  ctx.strokeStyle='rgba(255,255,255,.7)';ctx.lineWidth=1.5*S;ctx.beginPath();ctx.moveTo(x,y+r*1.15);
+  ctx.bezierCurveTo(x-r*0.3,y+r*1.6,x+r*0.3,y+r*2,x-r*0.1,y+r*2.5);ctx.stroke();
+  const g=ctx.createRadialGradient(x-r*0.35,y-r*0.4,r*0.1,x,y,r*1.15);
+  g.addColorStop(0,'#fff');g.addColorStop(0.25,b.col);g.addColorStop(1,shade(b.col));
+  ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(x,y,r*0.9,r*1.08,0,0,7);ctx.fill();
+  ctx.fillStyle=shade(b.col);ctx.beginPath();ctx.moveTo(x-r*0.14,y+r*1.18);ctx.lineTo(x+r*0.14,y+r*1.18);ctx.lineTo(x,y+r*1.02);ctx.fill();
+  if(b.type==='gold'){ctx.fillStyle='#fff';ctx.font=`800 ${r*0.8}px 'Baloo 2',sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('★',x,y+r*0.05)}
+}
+const shadeCache={};
+function shade(hex){if(shadeCache[hex])return shadeCache[hex];const n=parseInt(hex.slice(1),16),f=0.55;
+  return shadeCache[hex]=`rgb(${(n>>16)*f|0},${(n>>8&255)*f|0},${(n&255)*f|0})`}
+
+const BONES=[[0,5],[5,9],[9,13],[13,17],[0,17],[5,6],[6,7],[7,8],[9,10],[10,11],[11,12],[13,14],[14,15],[15,16],[17,18],[18,19],[19,20],[0,1],[1,2],[2,3],[3,4]];
+let handPts=[];
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  for(const b of balloons)drawBalloon(b);
+  for(const p of parts){ctx.globalAlpha=1-p.t/p.life;ctx.fillStyle=p.col;ctx.fillRect(p.x-p.s/2,p.y-p.s/2,p.s,p.s)}ctx.globalAlpha=1;
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  for(const t of texts){ctx.globalAlpha=1-t.t/0.9;ctx.fillStyle=t.col;ctx.font=`800 ${26*S}px 'Baloo 2',sans-serif`;ctx.fillText(t.txt,t.x,t.y-t.t*70*S)}ctx.globalAlpha=1;
+  for(const P of handPts){ctx.strokeStyle='rgba(255,255,255,.45)';ctx.lineWidth=2.5;ctx.beginPath();
+    for(const [a,b] of BONES){ctx.moveTo(P[a].x,P[a].y);ctx.lineTo(P[b].x,P[b].y)}ctx.stroke()}
+  for(const k in trails){const tr=trails[k];if(tr.length<2)continue;
+    ctx.lineCap='round';for(let i=1;i<tr.length;i++){ctx.strokeStyle=`rgba(255,207,63,${i/tr.length*0.8})`;ctx.lineWidth=(4+i*1.5)*S;
+      ctx.beginPath();ctx.moveTo(tr[i-1].x,tr[i-1].y);ctx.lineTo(tr[i].x,tr[i].y);ctx.stroke()}}
+  for(const t of tips){ctx.fillStyle='#ffcf3f';ctx.shadowColor='#ffcf3f';ctx.shadowBlur=18;ctx.beginPath();ctx.arc(t.x,t.y,9*S,0,7);ctx.fill();ctx.shadowBlur=0}
+  $('score').textContent=score;$('time').textContent=Math.ceil(timeLeft);$('lives').textContent='❤'.repeat(Math.max(lives,0))+'♡'.repeat(3-Math.max(lives,0));
+}
+
+// ---------- hands ----------
+const toScreen=lm=>{const vw=video.videoWidth,vh=video.videoHeight,s=Math.max(W/vw,H/vh);
+  let x=lm.x*vw*s+(W-vw*s)/2;if(front)x=W-x;return{x,y:lm.y*vh*s+(H-vh*s)/2}};
+function setHands(list){ // list of 21-point screen arrays
+  handPts=list;tips.length=0;const keys=new Set();
+  list.forEach((P,i)=>{for(const j of [8,12]){const k=i+'-'+j;keys.add(k);tips.push({...P[j],k});
+    const tr=trails[k]||(trails[k]=[]);tr.push({x:P[j].x,y:P[j].y});if(tr.length>8)tr.shift()}});
+  for(const k in trails)if(!keys.has(k))delete trails[k];
+}
+
+// ---------- loop ----------
+let last=performance.now(),looping=false;
+function loop(now){
+  if(!looping)return;requestAnimationFrame(loop);
+  const dt=Math.min((now-last)/1000,0.05);last=now;
+  if(landmarker&&video.readyState>=2&&video.currentTime!==lastT){lastT=video.currentTime;
+    const r=landmarker.detectForVideo(video,now);setHands((r.landmarks||[]).map(l=>l.map(toScreen)))}
+  update(dt,now);draw();
+}
+
+// ---------- flow ----------
+async function openCam(){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:front?'user':'environment',width:{ideal:1280},height:{ideal:720}}});
+  video.srcObject=stream;video.classList.toggle('mirror',front);await video.play();
+}
+async function fetchModel(url){
+  const res=await fetch(url);if(!res.ok)throw new Error('model download failed ('+res.status+')');
+  const total=+res.headers.get('content-length')||0,rd=res.body.getReader(),parts=[];let got=0;
+  for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;
+    msg.textContent=`Downloading hand model: ${(got/1048576).toFixed(1)}${total?' of '+(total/1048576).toFixed(1):''} MB`}
+  const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length}return buf;
+}
+async function loadModel(){
+  msg.textContent='Loading hand tracking…';
+  const {FilesetResolver,HandLandmarker}=await import('mp');
+  const [files,model]=await Promise.all([FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm'),
+    fetchModel('https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task')]);
+  msg.textContent='Starting hand tracking…';
+  const o=d=>({baseOptions:{modelAssetBuffer:model,delegate:d},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:0.5,minTrackingConfidence:0.5});
+  try{landmarker=await HandLandmarker.createFromOptions(files,o('GPU'))}catch(e){landmarker=await HandLandmarker.createFromOptions(files,o('CPU'))}
+}
+function newRound(){
+  balloons=[];parts=[];texts=[];score=0;lives=3;timeLeft=60;combo=0;elapsed=0;spawnT=0.4;
+  $('over').style.display='none';$('hud').style.display='flex';$('quit').style.display='block';
+  const c=$('count');c.style.display='grid';let n=3;c.textContent=n;tone(440,440,0.15);
+  const iv=setInterval(()=>{n--;if(n>0){c.textContent=n;tone(440,440,0.15)}else{clearInterval(iv);c.textContent='Go!';tone(880,880,0.25);
+    setTimeout(()=>{c.style.display='none'},500);playing=true}},800);
+}
+function end(title){
+  if(!playing)return;playing=false;
+  const best=store.get(),nb=score>best;if(nb)store.set(score);
+  $('otitle').textContent=title;$('final').textContent=score;
+  $('best2').textContent=nb?'🎉 New best score!':`Best: ${Math.max(best,score)}`;
+  setTimeout(()=>{$('over').style.display='grid'},600);$('quit').style.display='none';
+}
+function toMenu(){
+  playing=false;looping=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;
+  $('over').style.display='none';$('hud').style.display='none';$('quit').style.display='none';$('count').style.display='none';
+  ctx.clearRect(0,0,W,H);showBest();$('start').style.display='grid';
+}
+
+$('cambtn').addEventListener('click',()=>{front=!front;$('cambtn').textContent='Camera: '+(front?'front':'back')});
+$('go').addEventListener('click',async()=>{
+  $('go').disabled=true;msg.textContent='Asking for the camera…';
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('This browser cannot open the camera here. Open the page directly in Chrome.');
+    await openCam();if(!landmarker)await loadModel();
+    $('start').style.display='none';msg.textContent='';
+    looping=true;last=performance.now();requestAnimationFrame(loop);newRound();
+  }catch(e){msg.textContent=(e&&e.name==='NotAllowedError')?'Camera permission was blocked. Allow the camera for this site in Chrome settings, then try again.':'Could not start: '+(e&&e.message||e)}
+  finally{$('go').disabled=false}
+});
+$('again').addEventListener('click',newRound);
+$('menu').addEventListener('click',toMenu);
+$('quit').addEventListener('click',()=>{end('Game over');});
+
+window.__game={setHands,get balloons(){return balloons},get score(){return score},get lives(){return lives},spawn,update};
+</script>
+</body>
+</html>
