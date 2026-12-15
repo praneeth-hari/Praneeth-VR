@@ -22,6 +22,10 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 #start a{color:#ffb27a}
 #ui{display:none;position:fixed;inset:0;pointer-events:none}
 #ui.on{display:block}
+#touch{position:absolute;inset:0;pointer-events:auto;touch-action:none}
+#del{background:#d94a3a!important}
+#del[hidden],#tip[hidden]{display:none}
+#tip{position:absolute;left:12px;right:12px;bottom:76px;text-align:center;font-size:14px;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}
 #top,#tray{pointer-events:auto;position:absolute;left:0;right:0;display:flex;gap:8px;padding:12px;overflow-x:auto}
 #top{top:0;justify-content:space-between}
 #top div{display:flex;gap:8px}
@@ -64,7 +68,7 @@ AFRAME.registerComponent('books',{init(){
     <li>Tap <b>Start AR</b> and allow the camera.</li>
     <li>Point the phone at the floor and move it slowly until a white ring appears.</li>
     <li>Pick an item at the bottom, then tap the screen to place it, life size.</li>
-    <li>Walk around it. Use <b>Rotate</b>, <b>Undo</b> and <b>Clear</b> at the top.</li>
+    <li>Drag an item with one finger to move it. Use two fingers to turn or resize it. Tap an item to select it and <b>Delete</b> it.</li>
   </ol>
   <button id="go" type="button" disabled>Checking your phone…</button>
   <p id="msg" role="status"></p>
@@ -72,11 +76,13 @@ AFRAME.registerComponent('books',{init(){
 </div></div>
 
 <div id="ui">
+  <div id="touch"></div>
   <div id="top">
     <div><button id="exit" type="button">Exit</button></div>
-    <div><button id="rot" type="button">Rotate</button><button id="undo" type="button">Undo</button><button id="clear" type="button">Clear</button></div>
+    <div><button id="del" type="button" hidden>Delete</button><button id="rot" type="button">Rotate</button><button id="undo" type="button">Undo</button><button id="clear" type="button">Clear</button></div>
   </div>
   <div id="hint">Move your phone slowly over the floor…</div>
+  <div id="tip" hidden>Tap to place · drag an item to move it · two fingers to turn or resize</div>
   <div id="tray"></div>
 </div>
 
@@ -159,7 +165,7 @@ const pick=k=>{cur=k;build(ghost,k);ghost.dataset.faded='';
   for(const b of $('tray').children)b.setAttribute('aria-pressed',b.dataset.k===k)};
 $('tray').innerHTML=Object.entries(M).map(([k,m])=>`<button type="button" data-k="${k}" aria-pressed="false">${m.n}</button>`).join('');
 $('tray').addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(b.dataset.k)});
-for(const id of ['top','tray'])$(id).addEventListener('beforexrselect',e=>e.preventDefault());
+$('ui').addEventListener('beforexrselect',e=>e.preventDefault());
 
 const yawTo=()=>{const c=scene.renderer.xr.isPresenting?scene.renderer.xr.getCamera():scene.camera;c.getWorldPosition(cam);
   return Math.atan2(cam.x-pos.x,cam.z-pos.z)+Math.PI};
@@ -171,16 +177,16 @@ AFRAME.registerComponent('placer',{
       $('start').style.display='none';$('ui').classList.add('on');hint.style.display='block';
       const s=this.el.renderer.xr.getSession();
       try{this.src=await s.requestHitTestSource({space:await s.requestReferenceSpace('viewer')})}catch(e){hint.textContent='This phone could not start floor detection.'}
-      s.addEventListener('select',()=>this.place());
+      if(!s.domOverlayState)s.addEventListener('select',()=>this.place());
       pick(cur);
     });
-    this.el.addEventListener('exit-vr',()=>{this.src=null;$('ui').classList.remove('on');$('start').style.display='grid';reticle.object3D.visible=false;ghost.object3D.visible=false});
+    this.el.addEventListener('exit-vr',()=>{this.src=null;select(null);$('ui').classList.remove('on');$('start').style.display='grid';reticle.object3D.visible=false;ghost.object3D.visible=false});
   },
   place(){
     if(!ok)return;
     const e=document.createElement('a-entity');build(e,cur);
     e.object3D.position.copy(pos);e.object3D.rotation.y=yawTo();
-    placed.appendChild(e);stack.push(e);
+    e.dataset.k=cur;placed.appendChild(e);stack.push(e);
   },
   tick(){
     const sc=this.el;if(!this.src||!sc.frame)return;
@@ -191,7 +197,7 @@ AFRAME.registerComponent('placer',{
       reticle.object3D.visible=true;reticle.object3D.position.copy(pos);
       reticle.getObject3D('mesh').material.color.set(ok?'#ffffff':'#ff5a4a');
       ghost.object3D.visible=ok;ghost.object3D.position.copy(pos);ghost.object3D.rotation.y=yawTo();
-      hint.style.display='none';
+      hint.style.display='none';if(ok){floorY=pos.y;$('tip').hidden=false}
     }else{ok=false;reticle.object3D.visible=false;ghost.object3D.visible=false}
     if(!ghost.dataset.faded&&ghost.object3D.visible){let n=0;
       ghost.object3D.traverse(o=>{if(o.material&&!o.userData.g){o.material.transparent=true;o.material.opacity*=.5;o.userData.g=1;n++}});
@@ -199,9 +205,68 @@ AFRAME.registerComponent('placer',{
   }
 });
 
-$('undo').addEventListener('click',()=>{const e=stack.pop();e&&e.remove()});
-$('clear').addEventListener('click',()=>{stack.splice(0).forEach(e=>e.remove())});
-$('rot').addEventListener('click',()=>{const e=stack[stack.length-1];if(e)e.object3D.rotation.y+=Math.PI/4});
+// ---- Select, drag, twist and pinch placed items ----
+let floorY=0,sel=null;
+const rc=new THREE.Raycaster(),ndc=new THREE.Vector2(),hitP=new THREE.Vector3(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+const pts=new Map();let g=null;
+
+const remove=e=>{const i=stack.indexOf(e);if(i>-1)stack.splice(i,1);if(e===sel)select(null);e.remove()};
+const select=e=>{
+  if(sel){const r=sel.querySelector('.selring');r&&r.remove()}
+  sel=e;$('del').hidden=!e;
+  if(e){const m=M[e.dataset.k],r=document.createElement('a-ring');r.className='selring';
+    r.setAttribute('rotation','-90 0 0');r.setAttribute('position','0 0.006 0');
+    r.setAttribute('radius-inner',Math.max(m.w,m.d)*0.55);r.setAttribute('radius-outer',Math.max(m.w,m.d)*0.55+0.04);
+    r.setAttribute('material','shader:flat;color:#ff8a3d');e.appendChild(r)}
+};
+const ray=(x,y)=>{
+  const c=scene.renderer.xr.getCamera(),cc=(c.cameras&&c.cameras[0])||c;
+  ndc.set(x/innerWidth*2-1,-(y/innerHeight)*2+1);rc.setFromCamera(ndc,cc);return rc;
+};
+const itemAt=(x,y)=>{
+  const h=ray(x,y).intersectObject(placed.object3D,true)[0];if(!h)return null;
+  let o=h.object;while(o&&!(o.el&&o.el.parentEl===placed))o=o.parent;return o?o.el:null;
+};
+const floorAt=(x,y)=>{plane.constant=-floorY;return ray(x,y).ray.intersectPlane(plane,hitP)};
+const two=()=>{const [a,b]=[...pts.values()];return{d:Math.hypot(a.x-b.x,a.y-b.y),a:Math.atan2(b.y-a.y,b.x-a.x)}};
+
+const T=$('touch');
+T.addEventListener('pointerdown',e=>{
+  try{T.setPointerCapture(e.pointerId)}catch(_){}pts.set(e.pointerId,{x:e.clientX,y:e.clientY,x0:e.clientX,y0:e.clientY,t:Date.now()});
+  if(pts.size===1){
+    const it=itemAt(e.clientX,e.clientY);g={mode:'tap',item:it};
+    if(it){const f=floorAt(e.clientX,e.clientY);if(f){g.off=it.object3D.position.clone().sub(f)}}
+  }else if(pts.size===2&&(sel||(g&&g.item))){
+    const it=sel||g.item;if(it!==sel)select(it);
+    const t=two();g={mode:'pinch',item:it,d0:t.d,a0:t.a,s0:it.object3D.scale.x,r0:it.object3D.rotation.y};
+  }
+});
+T.addEventListener('pointermove',e=>{
+  const p=pts.get(e.pointerId);if(!p||!g)return;p.x=e.clientX;p.y=e.clientY;
+  if(g.mode==='pinch'&&pts.size===2){
+    const t=two(),s=Math.min(3,Math.max(0.3,g.s0*t.d/g.d0));
+    g.item.object3D.scale.setScalar(s);g.item.object3D.rotation.y=g.r0-(t.a-g.a0);
+  }else if(pts.size===1&&g.item&&g.off){
+    if(g.mode==='tap'&&Math.hypot(p.x-p.x0,p.y-p.y0)>10){g.mode='drag';select(g.item)}
+    if(g.mode==='drag'){const f=floorAt(p.x,p.y);if(f)g.item.object3D.position.copy(f.add(g.off)).setY(floorY)}
+  }
+});
+const up=e=>{
+  const p=pts.get(e.pointerId);pts.delete(e.pointerId);if(!p||!g)return;
+  if(g.mode==='tap'&&pts.size===0&&Date.now()-p.t<500&&Math.hypot(p.x-p.x0,p.y-p.y0)<=10){
+    if(g.item)select(g.item===sel?null:g.item);
+    else if(sel)select(null);
+    else scene.components.placer.place();
+  }
+  if(pts.size===0)g=null;
+  else if(g.mode==='pinch')g={mode:'done'};
+};
+T.addEventListener('pointerup',up);T.addEventListener('pointercancel',up);
+
+$('del').addEventListener('click',()=>{sel&&remove(sel)});
+$('undo').addEventListener('click',()=>{const e=stack[stack.length-1];e&&remove(e)});
+$('clear').addEventListener('click',()=>{select(null);stack.splice(0).forEach(e=>e.remove())});
+$('rot').addEventListener('click',()=>{const e=sel||stack[stack.length-1];if(e)e.object3D.rotation.y+=Math.PI/4});
 $('exit').addEventListener('click',()=>{const s=scene.renderer.xr.getSession();s&&s.end()});
 
 go.addEventListener('click',async()=>{msg.textContent='';
