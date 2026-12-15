@@ -8,6 +8,8 @@ public class GazePointer : MonoBehaviour
 {
     public float fuseSeconds = 1.2f;
     public float maxDistance = 20f;
+    /// <summary>When your hands do the work, looking only "clicks" floor circles and menu buttons (tapping still clicks anything).</summary>
+    public bool fuseOnlyPadsAndMenu;
 
     Transform dot;
     Material dotMat;
@@ -51,8 +53,9 @@ public class GazePointer : MonoBehaviour
 
         if (current != null)
         {
-            if (!fired) timer += Time.deltaTime;
-            if ((!fired && timer >= fuseSeconds) || VRInput.ClickPressed)
+            bool fuse = !fuseOnlyPadsAndMenu || current is TeleportPad || current is MenuButton;
+            if (!fired && fuse) timer += Time.deltaTime;
+            if ((!fired && fuse && timer >= fuseSeconds) || VRInput.ClickPressed)
             {
                 fired = true;
                 current.OnGazeClick();

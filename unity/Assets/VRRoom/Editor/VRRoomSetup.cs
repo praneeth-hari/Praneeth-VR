@@ -12,12 +12,16 @@ using UnityEngine.Rendering;
 ///   1. Set up project for Android VR  – installs the Cardboard plugin, sets Android settings, makes the scene.
 ///   2. Build APK                      – builds Builds/CozyVRRoom.apk.
 ///   3. Build and run on phone (USB)   – builds and installs on a phone plugged in with USB debugging.
+///   4. Add real walking + hands       – installs ARCore, switches the app to it, adds hand tracking (MediaPipe).
 /// </summary>
 public static class VRRoomSetup
 {
     const string CardboardUrl = "https://github.com/googlevr/cardboard-xr-plugin.git#v1.36.0";
     const string ScenePath = "Assets/Scenes/CozyRoom.unity";
     const string ApkPath = "Builds/CozyVRRoom.apk";
+    const string ModelUrl = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+    const string ModelPath = "Assets/StreamingAssets/hand_landmarker.task";
+    const string MediaPipeDep = "    implementation 'com.google.mediapipe:tasks-vision:0.10.14'\n";
 
     [MenuItem("VR Room/1. Set up project for Android VR", priority = 1)]
     public static void Setup()
@@ -28,6 +32,7 @@ public static class VRRoomSetup
                 "The Google Cardboard plugin will be downloaded from GitHub now. This needs Git installed on your PC (git-scm.com).\n\n" +
                 "When it finishes, Unity reloads. Then run 'VR Room > 1. Set up project for Android VR' once more.",
                 "Install", "Cancel")) return;
+            addingArCore = false;
             addRequest = Client.Add(CardboardUrl);
             EditorApplication.update += WaitForInstall;
             return;
@@ -73,16 +78,20 @@ public static class VRRoomSetup
     }
 
     static UnityEditor.PackageManager.Requests.AddRequest addRequest;
+    static bool addingArCore;
 
     static void WaitForInstall()
     {
         if (addRequest == null || !addRequest.IsCompleted) return;
         EditorApplication.update -= WaitForInstall;
+        bool arcore = addingArCore;
+        string what = arcore ? "ARCore support" : "Cardboard plugin";
+        string next = arcore ? "'VR Room > 4. Add real walking + hands'" : "'VR Room > 1. Set up project for Android VR'";
         if (addRequest.Status == StatusCode.Success)
-            EditorUtility.DisplayDialog("VR Room", "Cardboard plugin installed.\n\nNow run 'VR Room > 1. Set up project for Android VR' again.", "OK");
+            EditorUtility.DisplayDialog("VR Room", what + " installed.\n\nNow run " + next + " again.", "OK");
         else
-            EditorUtility.DisplayDialog("VR Room", "Could not install the Cardboard plugin:\n\n" + (addRequest.Error != null ? addRequest.Error.message : "unknown error") +
-                "\n\nInstall Git from git-scm.com, restart Unity Hub and Unity, then try again.", "OK");
+            EditorUtility.DisplayDialog("VR Room", "Could not install the " + what + ":\n\n" + (addRequest.Error != null ? addRequest.Error.message : "unknown error") +
+                (arcore ? "\n\nCheck your internet connection and try again." : "\n\nInstall Git from git-scm.com, restart Unity Hub and Unity, then try again."), "OK");
         addRequest = null;
     }
 
@@ -168,16 +177,112 @@ public static class VRRoomSetup
         MakeMaterial(dir + "/Lit.mat", "Standard", null);
         MakeMaterial(dir + "/Emissive.mat", "Standard", m => { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", Color.white); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None; });
         MakeMaterial(dir + "/Glow.mat", "Unlit/Color", null);
+        MakeMaterial(dir + "/Lens.mat", "VRRoom/Lens", null, false);
+        MakeMaterial(dir + "/Transparent.mat", "VRRoom/Transparent", null, false);
     }
 
-    static void MakeMaterial(string path, string shader, Action<Material> tweak)
+    static bool MakeMaterial(string path, string shader, Action<Material> tweak, bool required = true)
     {
-            if (AssetDatabase.LoadAssetAtPath<Material>(path)) return;
-            var sh = Shader.Find(shader);
-            if (!sh) { Debug.LogError("VR Room: shader not found: " + shader + ". Use a '3D (Built-In Render Pipeline)' project."); return; }
-            var m = new Material(sh);
-            if (tweak != null) tweak(m);
-            AssetDatabase.CreateAsset(m, path);
+        if (AssetDatabase.LoadAssetAtPath<Material>(path)) return true;
+        var sh = Shader.Find(shader);
+        if (!sh)
+        {
+            if (required) Debug.LogError("VR Room: shader not found: " + shader + ". Use a '3D (Built-In Render Pipeline)' project.");
+            return false;
+        }
+        var m = new Material(sh);
+        if (tweak != null) tweak(m);
+        AssetDatabase.CreateAsset(m, path);
+        return true;
+    }
+
+    // ---------- 4. real walking + hands ----------
+
+    [MenuItem("VR Room/4. Add real walking + hands (ARCore)", priority = 20)]
+    public static void SetupWalkingAndHands()
+    {
+        if (!IsPackageInstalled("com.unity.xr.arcore"))
+        {
+            if (!EditorUtility.DisplayDialog("VR Room – real walking + hands",
+                "This downloads Google ARCore support for Unity (from Unity's package server).\n\n" +
+                "When it finishes, Unity reloads. Then run 'VR Room > 4. Add real walking + hands' once more.",
+                "Install", "Cancel")) return;
+            addingArCore = true;
+            addRequest = Client.Add("com.unity.xr.arcore");
+            EditorApplication.update += WaitForInstall;
+            return;
+        }
+
+        var log = new System.Text.StringBuilder();
+        log.AppendLine(SwitchLoaderToArCore());
+        log.AppendLine(AddMediaPipeToGradle());
+        log.AppendLine(DownloadHandModel());
+        log.AppendLine(AssetDatabase.FindAssets("HandBridge").Length > 0
+            ? "✓ Hand bridge (Plugins/Android/HandBridge.java) found"
+            : "✗ HandBridge.java is missing: copy the folder unity/Assets/Plugins/Android from GitHub into your project's Assets/Plugins/Android");
+        CreateMaterialTemplates();
+        bool shaders = AssetDatabase.LoadAssetAtPath<Material>("Assets/VRRoom/Resources/Lens.mat") && AssetDatabase.LoadAssetAtPath<Material>("Assets/VRRoom/Resources/Transparent.mat");
+        log.AppendLine(shaders ? "✓ Lens and see-through materials" : "✗ Shaders missing: copy the folder unity/Assets/VRRoom/Shaders from GitHub into your project's Assets folder, then run this again");
+        if (PlayerSettings.Android.minSdkVersion < AndroidSdkVersions.AndroidApiLevel26) PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
+        AssetDatabase.SaveAssets();
+        AssetDatabase.Refresh();
+        Debug.Log("VR Room – walking + hands:\n" + log);
+        EditorUtility.DisplayDialog("VR Room – real walking + hands", log +
+            "\nNow use 'VR Room > 2. Build APK'.\n\nOn the phone: allow the camera, open the headset's camera cover, stand in the middle of your free space and look around slowly.", "OK");
+    }
+
+    static bool IsPackageInstalled(string name) =>
+        UnityEditor.PackageManager.PackageInfo.FindForAssetPath("Packages/" + name + "/package.json") != null;
+
+    static string SwitchLoaderToArCore()
+    {
+#if VRROOM_XRMGMT
+        var general = UnityEditor.XR.Management.XRGeneralSettingsPerBuildTarget.XRGeneralSettingsForBuildTarget(BuildTargetGroup.Android);
+        if (general == null || general.Manager == null)
+            return "✗ Open Edit > Project Settings > XR Plug-in Management once (Android tab), then run this again";
+        var mgr = general.Manager;
+        UnityEditor.XR.Management.Metadata.XRPackageMetadataStore.RemoveLoader(mgr, "Google.XR.Cardboard.XRLoader", BuildTargetGroup.Android);
+        bool ok = UnityEditor.XR.Management.Metadata.XRPackageMetadataStore.AssignLoader(mgr, "UnityEngine.XR.ARCore.ARCoreLoader", BuildTargetGroup.Android);
+        general.InitManagerOnStart = true;
+        EditorUtility.SetDirty(general);
+        return ok ? "✓ XR Plug-in Management (Android): ARCore on, Cardboard off"
+                  : "✗ Could not switch on ARCore: in Edit > Project Settings > XR Plug-in Management > Android, untick Cardboard and tick ARCore";
+#else
+        return "✗ XR Plug-in Management is missing: run 'VR Room > 1.' first";
+#endif
+    }
+
+    static string AddMediaPipeToGradle()
+    {
+        string main = "Assets/Plugins/Android/mainTemplate.gradle";
+        if (!File.Exists(main)) return "✗ No mainTemplate.gradle: run 'VR Room > 1.' first";
+        string m = File.ReadAllText(main);
+        if (m.Contains("tasks-vision")) return "✓ MediaPipe hand tracking library already in Gradle";
+        int i = m.IndexOf("**DEPS**", StringComparison.Ordinal);
+        if (i < 0) return "✗ mainTemplate.gradle has no **DEPS** line: add " + MediaPipeDep.Trim() + " to its dependencies by hand";
+        File.WriteAllText(main, m.Insert(i, MediaPipeDep));
+        return "✓ MediaPipe hand tracking library added to Gradle";
+    }
+
+    static string DownloadHandModel()
+    {
+        if (File.Exists(ModelPath) && new FileInfo(ModelPath).Length > 1000000) return "✓ Hand model already in StreamingAssets";
+        Directory.CreateDirectory(Path.GetDirectoryName(ModelPath));
+        using (var req = UnityEngine.Networking.UnityWebRequest.Get(ModelUrl))
+        {
+            var op = req.SendWebRequest();
+            while (!op.isDone)
+            {
+                if (EditorUtility.DisplayCancelableProgressBar("VR Room", "Downloading the hand model (8 MB)…", req.downloadProgress)) { req.Abort(); break; }
+                System.Threading.Thread.Sleep(50);
+            }
+            EditorUtility.ClearProgressBar();
+            if (req.result != UnityEngine.Networking.UnityWebRequest.Result.Success)
+                return "✗ Could not download the hand model (" + req.error + "). Download it in your browser from\n" + ModelUrl + "\nand put it at " + ModelPath;
+            File.WriteAllBytes(ModelPath, req.downloadHandler.data);
+        }
+        AssetDatabase.ImportAsset(ModelPath);
+        return "✓ Hand model downloaded to StreamingAssets";
     }
 
     static void CreateScene()

@@ -7,7 +7,7 @@ using UnityEngine;
 /// </summary>
 public static class RoomMaterials
 {
-    static Material lit, emissive, glow;
+    static Material lit, emissive, glow, transparent;
 
     static Material Template(ref Material cache, string name, string fallbackShader)
     {
@@ -52,5 +52,43 @@ public static class RoomMaterials
     public static Material Glow(Color c)
     {
         return new Material(Template(ref glow, "Glow", "Unlit/Color")) { color = c };
+    }
+
+    /// <summary>See-through colour. With onTop it draws over everything (messages, fades, the camera view).</summary>
+    public static Material Transparent(Color c, bool onTop = false)
+    {
+        var m = new Material(Template(ref transparent, "Transparent", "VRRoom/Transparent")) { color = c };
+        if (m.HasProperty("_ZTest")) m.SetFloat("_ZTest", onTop ? (float)UnityEngine.Rendering.CompareFunction.Always : (float)UnityEngine.Rendering.CompareFunction.LessEqual);
+        m.renderQueue = onTop ? 4000 : 3000;
+        return m;
+    }
+
+    static Font font;
+    /// <summary>A 3D text label (Unity's built-in font).</summary>
+    public static TextMesh Text(Transform parent, string text, Vector3 localPos, float height, Color color, bool onTop = false)
+    {
+        if (!font) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        var go = new GameObject("Text");
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        var t = go.AddComponent<TextMesh>();
+        t.font = font;
+        t.text = text;
+        t.fontSize = 64;
+        t.characterSize = height * 10f / 64f;
+        t.anchor = TextAnchor.MiddleCenter;
+        t.alignment = TextAlignment.Center;
+        t.color = color;
+        var r = go.GetComponent<MeshRenderer>();
+        r.sharedMaterial = font.material;
+        if (onTop)
+        {
+            var m = new Material(font.material);
+            m.renderQueue = 4100;
+            m.SetFloat("unity_GUIZTestMode", (float)UnityEngine.Rendering.CompareFunction.Always);
+            r.sharedMaterial = m;
+        }
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        return t;
     }
 }

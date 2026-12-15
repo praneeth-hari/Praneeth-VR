@@ -4,7 +4,10 @@
     "references": [
         "Google.XR.Cardboard",
         "Unity.InputSystem",
-        "Unity.XR.Management"
+        "Unity.XR.Management",
+        "Unity.XR.ARFoundation",
+        "Unity.XR.ARSubsystems",
+        "Unity.XR.CoreUtils"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
@@ -23,6 +26,11 @@
             "name": "com.unity.inputsystem",
             "expression": "1.0.0",
             "define": "VRROOM_INPUTSYSTEM"
+        },
+        {
+            "name": "com.unity.xr.arfoundation",
+            "expression": "6.0.0",
+            "define": "VRROOM_ARFOUNDATION"
         }
     ],
     "noEngineReferences": false

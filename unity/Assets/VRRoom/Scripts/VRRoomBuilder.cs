@@ -1,15 +1,34 @@
 using UnityEngine;
 using UnityEngine.Rendering;
+#if UNITY_6000_0_OR_NEWER
+using PhysicsMat = UnityEngine.PhysicsMaterial;
+using PhysicsMatCombine = UnityEngine.PhysicsMaterialCombine;
+#else
+using PhysicsMat = UnityEngine.PhysicMaterial;
+using PhysicsMatCombine = UnityEngine.PhysicMaterialCombine;
+#endif
 
 /// <summary>
-/// Builds the whole cozy room when the app starts: walls, window with a view, fireplace with
-/// flickering light and crackling 3D sound, sofa, table, lamp, bookshelf, plants, teleport pads,
-/// the player's camera with head tracking and the gaze pointer.
+/// Builds the whole cozy room when the app starts: walls, a window that opens onto a view with weather and
+/// day/night, a door to a hallway, a light switch, fireplace with flickering light and crackling 3D sound,
+/// sofa, table, lamp, radio, bookshelf, plants, things to throw, a cat, teleport pads and the player.
 /// Put this on one empty GameObject in an empty scene (the setup menu does that for you).
+///
+/// The player comes in two kinds:
+///  • with ARCore installed (menu "VR Room > 4."): real walking, 3D hands, hand menu, own stereo lenses;
+///  • without it: the first version (Google Cardboard, turning only).
+/// In the Unity Editor you get the new player without the phone parts (mouse to look, W A S D to walk, M for the menu).
 /// </summary>
 public class VRRoomBuilder : MonoBehaviour
 {
     Transform root;
+    Light sunLight, ceilingLight;
+    Renderer ceilingLamp, skyRend, sunDiscRend;
+    readonly System.Collections.Generic.List<Renderer> outdoor = new System.Collections.Generic.List<Renderer>();
+    GameObject stars, moon;
+    WindowOpener window;
+    Transform sofaSeat;
+    Transform head;
 
     void Awake()
     {
@@ -17,14 +36,38 @@ public class VRRoomBuilder : MonoBehaviour
         root.SetParent(transform, false);
         QualitySettings.antiAliasing = 4;
         QualitySettings.shadowDistance = 12f;
+        Screen.sleepTimeout = SleepTimeout.NeverSleep;
         BuildLighting();
         BuildShell();
+        BuildHallway();
         BuildWindowView();
+        BuildWindow();
         BuildFireplace();
         BuildFurniture();
-        var rig = BuildPlayer();
-        BuildPads(rig);
-        gameObject.AddComponent<CardboardSession>();
+        BuildRadio();
+        BuildThrowables();
+
+#if UNITY_EDITOR
+        bool newPlayer = true, ar = false, phone = false;
+#elif VRROOM_ARFOUNDATION
+        bool newPlayer = true, ar = true, phone = true;
+#else
+        bool newPlayer = false, ar = false, phone = true;
+#endif
+        if (newPlayer)
+        {
+            BuildNewPlayer(ar, phone);
+            BuildPads(null);
+        }
+        else
+        {
+            var rig = BuildPlayer();
+            BuildPads(rig);
+            VRInput.CardboardActive = true;
+            gameObject.AddComponent<CardboardSession>();
+        }
+        BuildWeather();
+        BuildCat();
     }
 
     // ---------- helpers ----------
@@ -85,6 +128,7 @@ public class VRRoomBuilder : MonoBehaviour
         RenderSettings.fog = false;
 
         var sun = new GameObject("Sunlight through window").AddComponent<Light>();
+        sunLight = sun;
         sun.transform.SetParent(root, false);
         sun.type = LightType.Directional;
         sun.color = C("#fff1d6");
@@ -93,7 +137,7 @@ public class VRRoomBuilder : MonoBehaviour
         sun.shadowStrength = 0.6f;
         sun.transform.localEulerAngles = new Vector3(38f, 200f, 0f);
 
-        PointLight("Ceiling light", null, new Vector3(0f, 2.7f, 0f), "#ffe2b8", 0.7f, 9f);
+        ceilingLight = PointLight("Ceiling light", null, new Vector3(0f, 2.7f, 0f), "#ffe2b8", 0.7f, 9f);
     }
 
     void BuildShell()
@@ -105,7 +149,10 @@ public class VRRoomBuilder : MonoBehaviour
         fm.mainTextureScale = new Vector2(2.5f, 2.5f);
 
         Box("Ceiling", root, new Vector3(0f, 3.05f, 0f), new Vector3(8f, 0.1f, 8f), "#f4ece0");
-        Box("Back wall", root, new Vector3(0f, 1.5f, -4.05f), new Vector3(8f, 3f, 0.1f), "#d9c6ae");
+        // Back wall, built around the door opening (x -2.7..-1.7, up to 2.1 m).
+        Box("Back wall L", root, new Vector3(-3.35f, 1.5f, -4.05f), new Vector3(1.3f, 3f, 0.1f), "#d9c6ae");
+        Box("Back wall R", root, new Vector3(1.15f, 1.5f, -4.05f), new Vector3(5.7f, 3f, 0.1f), "#d9c6ae");
+        Box("Back wall top", root, new Vector3(-2.2f, 2.55f, -4.05f), new Vector3(1f, 0.9f, 0.1f), "#d9c6ae");
         Box("Left wall", root, new Vector3(-4.05f, 1.5f, 0f), new Vector3(0.1f, 3f, 8f), "#c98f6b");
         Box("Right wall", root, new Vector3(4.05f, 1.5f, 0f), new Vector3(0.1f, 3f, 8f), "#d9c6ae");
         // Window wall, built around an opening (x -1.7..1.7, y 0.8..2.5).
@@ -121,18 +168,35 @@ public class VRRoomBuilder : MonoBehaviour
         Box("Mullion", root, new Vector3(0f, 1.65f, 4f), new Vector3(0.05f, 1.75f, 0.08f), frame);
         Box("Transom", root, new Vector3(0f, 1.9f, 4f), new Vector3(3.4f, 0.05f, 0.08f), frame);
         // Skirting boards.
-        Box("Skirting back", root, new Vector3(0f, 0.06f, -3.98f), new Vector3(8f, 0.12f, 0.03f), "#f4ece0");
+        Box("Skirting back L", root, new Vector3(-3.35f, 0.06f, -3.98f), new Vector3(1.3f, 0.12f, 0.03f), "#f4ece0");
+        Box("Skirting back R", root, new Vector3(1.15f, 0.06f, -3.98f), new Vector3(5.7f, 0.12f, 0.03f), "#f4ece0");
         Box("Skirting left", root, new Vector3(-3.98f, 0.06f, 0f), new Vector3(0.03f, 0.12f, 8f), "#f4ece0");
         Box("Skirting right", root, new Vector3(3.98f, 0.06f, 0f), new Vector3(0.03f, 0.12f, 8f), "#f4ece0");
         // Rug.
         Cyl("Rug outer", root, new Vector3(-1f, 0.005f, 0.4f), 1.9f, 0.01f, "#8e3b46").transform.localScale = new Vector3(3.8f, 0.005f, 3.04f);
         Cyl("Rug band", root, new Vector3(-1f, 0.008f, 0.4f), 1.6f, 0.01f, "#e0a43a").transform.localScale = new Vector3(3.2f, 0.005f, 2.56f);
         Cyl("Rug inner", root, new Vector3(-1f, 0.011f, 0.4f), 1.45f, 0.01f, "#8e3b46").transform.localScale = new Vector3(2.9f, 0.005f, 2.32f);
-        // Door behind the start position, and pictures.
+        // Door behind the start position: push it open with your hand. It swings on its left hinge.
         var door = Group("Door", new Vector3(-2.2f, 0f, -3.98f));
-        Box("Door", door, new Vector3(0f, 1.05f, 0f), new Vector3(1f, 2.1f, 0.05f), "#6a432f");
         Box("Door trim", door, new Vector3(0f, 2.13f, 0f), new Vector3(1.12f, 0.08f, 0.08f), "#f4ece0");
-        Ball("Door knob", door, new Vector3(0.38f, 1f, 0.05f), 0.04f, "#e0a43a");
+        Box("Door trim L", door, new Vector3(-0.53f, 1.05f, 0f), new Vector3(0.06f, 2.1f, 0.08f), "#f4ece0");
+        Box("Door trim R", door, new Vector3(0.53f, 1.05f, 0f), new Vector3(0.06f, 2.1f, 0.08f), "#f4ece0");
+        var hinge = new GameObject("Door hinge").transform;
+        hinge.SetParent(door, false);
+        hinge.localPosition = new Vector3(-0.49f, 0f, 0f);
+        Box("Door", hinge, new Vector3(0.49f, 1.05f, 0f), new Vector3(0.97f, 2.08f, 0.05f), "#6a432f");
+        Box("Door panel 1", hinge, new Vector3(0.49f, 1.5f, 0.028f), new Vector3(0.7f, 0.7f, 0.01f), "#5b3a29", default, false);
+        Box("Door panel 2", hinge, new Vector3(0.49f, 0.55f, 0.028f), new Vector3(0.7f, 0.7f, 0.01f), "#5b3a29", default, false);
+        Ball("Door knob", hinge, new Vector3(0.87f, 1f, 0.05f), 0.04f, "#e0a43a", true);
+        var swing = hinge.gameObject.AddComponent<DoorSwing>();
+        swing.hinge = hinge;
+
+        // Light switch next to the door.
+        var sw = Group("Light switch", new Vector3(-1.45f, 1.25f, -3.985f));
+        var plate = Box("Switch plate", sw, Vector3.zero, new Vector3(0.09f, 0.13f, 0.012f), "#f8f5ef");
+        var rocker = Box("Switch rocker", sw, new Vector3(0f, 0f, 0.01f), new Vector3(0.035f, 0.06f, 0.014f), "#e6e0d6", default, false);
+        var ls = plate.AddComponent<LightSwitch>();
+        ls.rocker = rocker.transform;
         var pics = Group("Pictures", new Vector3(1f, 1.7f, -3.97f));
         Box("Frame 1", pics, Vector3.zero, new Vector3(0.62f, 0.82f, 0.03f), "#2a2420");
         Box("Canvas 1", pics, new Vector3(0f, 0f, 0.02f), new Vector3(0.52f, 0.72f, 0.01f), "#e0a43a");
@@ -140,22 +204,40 @@ public class VRRoomBuilder : MonoBehaviour
         Box("Frame 2", pics, new Vector3(0.9f, 0.1f, 0f), new Vector3(0.62f, 0.48f, 0.03f), "#2a2420");
         Box("Canvas 2", pics, new Vector3(0.9f, 0.1f, 0.02f), new Vector3(0.52f, 0.38f, 0.01f), "#3f7d4f");
         // Ceiling lamp disc.
-        Prim(PrimitiveType.Cylinder, "Ceiling lamp", root, new Vector3(0f, 2.98f, 0f), new Vector3(0.6f, 0.02f, 0.6f),
+        var lampDisc = Prim(PrimitiveType.Cylinder, "Ceiling lamp", root, new Vector3(0f, 2.98f, 0f), new Vector3(0.6f, 0.02f, 0.6f),
             RoomMaterials.Emissive(C("#ffffff"), C("#fff2d6")), default, false);
+        ceilingLamp = lampDisc.GetComponent<Renderer>();
+        ls.lights = new[] { ceilingLight };
+        ls.lampShade = ceilingLamp;
+        ls.lampEmission = C("#fff2d6");
     }
 
     void BuildWindowView()
     {
         var v = Group("View outside", new Vector3(0f, 0f, 9f));
-        Prim(PrimitiveType.Cube, "Sky", v, new Vector3(0f, 4f, 3f), new Vector3(30f, 14f, 0.1f), RoomMaterials.Glow(C("#7cc4f0")), default, false);
-        Prim(PrimitiveType.Cube, "Grass", v, new Vector3(0f, -0.3f, 0f), new Vector3(30f, 0.1f, 12f), RoomMaterials.Glow(C("#6fae5a")), default, false);
-        Prim(PrimitiveType.Sphere, "Sun", v, new Vector3(3f, 3.6f, 2.8f), Vector3.one * 1.8f, RoomMaterials.Glow(C("#fff3c4")), default, false);
-        Prim(PrimitiveType.Sphere, "Tree 1", v, new Vector3(2f, 0.9f, 1f), Vector3.one * 2.4f, RoomMaterials.Glow(C("#4f8f48")), default, false);
-        Prim(PrimitiveType.Sphere, "Tree 2", v, new Vector3(4.5f, 0.6f, 0.5f), Vector3.one * 1.8f, RoomMaterials.Glow(C("#5d9e52")), default, false);
-        Prim(PrimitiveType.Sphere, "Tree 3", v, new Vector3(-4f, 1.4f, 1.5f), new Vector3(2f, 3.2f, 2f), RoomMaterials.Glow(C("#3d7a45")), default, false);
-        Prim(PrimitiveType.Sphere, "Tree 4", v, new Vector3(-2.4f, 0.9f, 0.5f), new Vector3(1.5f, 2.4f, 1.5f), RoomMaterials.Glow(C("#2f6a3a")), default, false);
-        Prim(PrimitiveType.Sphere, "Cloud 1", v, new Vector3(-6f, 3.8f, 2.5f), new Vector3(2.4f, 0.9f, 1f), RoomMaterials.Glow(Color.white), default, false);
-        Prim(PrimitiveType.Sphere, "Cloud 2", v, new Vector3(0.6f, 4.6f, 2.5f), new Vector3(2.6f, 0.8f, 1f), RoomMaterials.Glow(Color.white), default, false);
+        skyRend = Prim(PrimitiveType.Cube, "Sky", v, new Vector3(0f, 4f, 3f), new Vector3(30f, 14f, 0.1f), RoomMaterials.Glow(C("#7cc4f0")), default, false).GetComponent<Renderer>();
+        Outdoor(Prim(PrimitiveType.Cube, "Grass", v, new Vector3(0f, -0.3f, -2f), new Vector3(30f, 0.1f, 16f), RoomMaterials.Glow(C("#6fae5a")), default, true));
+        sunDiscRend = Prim(PrimitiveType.Sphere, "Sun", v, new Vector3(3f, 3.6f, 2.8f), Vector3.one * 1.8f, RoomMaterials.Glow(C("#fff3c4")), default, false).GetComponent<Renderer>();
+        Outdoor(Prim(PrimitiveType.Sphere, "Tree 1", v, new Vector3(2f, 0.9f, 1f), Vector3.one * 2.4f, RoomMaterials.Glow(C("#4f8f48")), default, false));
+        Outdoor(Prim(PrimitiveType.Sphere, "Tree 2", v, new Vector3(4.5f, 0.6f, 0.5f), Vector3.one * 1.8f, RoomMaterials.Glow(C("#5d9e52")), default, false));
+        Outdoor(Prim(PrimitiveType.Sphere, "Tree 3", v, new Vector3(-4f, 1.4f, 1.5f), new Vector3(2f, 3.2f, 2f), RoomMaterials.Glow(C("#3d7a45")), default, false));
+        Outdoor(Prim(PrimitiveType.Sphere, "Tree 4", v, new Vector3(-2.4f, 0.9f, 0.5f), new Vector3(1.5f, 2.4f, 1.5f), RoomMaterials.Glow(C("#2f6a3a")), default, false));
+        Outdoor(Prim(PrimitiveType.Sphere, "Cloud 1", v, new Vector3(-6f, 3.8f, 2.5f), new Vector3(2.4f, 0.9f, 1f), RoomMaterials.Glow(Color.white), default, false));
+        Outdoor(Prim(PrimitiveType.Sphere, "Cloud 2", v, new Vector3(0.6f, 4.6f, 2.5f), new Vector3(2.6f, 0.8f, 1f), RoomMaterials.Glow(Color.white), default, false));
+        // Night sky: the moon and stars (shown by the weather).
+        moon = Prim(PrimitiveType.Sphere, "Moon", v, new Vector3(-2.5f, 4.3f, 2.8f), Vector3.one * 1.1f, RoomMaterials.Glow(C("#eef1f8")), default, false);
+        moon.SetActive(false);
+        stars = new GameObject("Stars");
+        stars.transform.SetParent(v, false);
+        var starMat = RoomMaterials.Glow(C("#fffbe8"));
+        var sr = new System.Random(8);
+        for (int i = 0; i < 70; i++)
+        {
+            var st = Prim(PrimitiveType.Quad, "Star", stars.transform, new Vector3((float)sr.NextDouble() * 22f - 11f, 2.2f + (float)sr.NextDouble() * 7f, 2.9f),
+                Vector3.one * (0.04f + (float)sr.NextDouble() * 0.06f), starMat, new Vector3(0f, 180f, 45f), false);
+            st.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+        }
+        stars.SetActive(false);
     }
 
     void BuildFireplace()
@@ -213,16 +295,17 @@ public class VRRoomBuilder : MonoBehaviour
         Box("Back", sofa, new Vector3(0f, 0.72f, 0.38f), new Vector3(2.2f, 0.7f, 0.2f), "#2f5d73");
         Box("Arm L", sofa, new Vector3(-1.15f, 0.45f, 0f), new Vector3(0.2f, 0.6f, 0.9f), "#2f5d73");
         Box("Arm R", sofa, new Vector3(1.15f, 0.45f, 0f), new Vector3(0.2f, 0.6f, 0.9f), "#2f5d73");
-        Box("Pillow 1", sofa, new Vector3(-0.7f, 0.72f, 0.22f), new Vector3(0.4f, 0.4f, 0.12f), "#e0a43a", new Vector3(15f, -10f, 0f));
-        Box("Pillow 2", sofa, new Vector3(0.75f, 0.72f, 0.22f), new Vector3(0.4f, 0.4f, 0.12f), "#e8ddc9", new Vector3(15f, 10f, 0f));
+        // Where your head goes when you "Sit on sofa" (on the left cushion, facing the fire).
+        sofaSeat = new GameObject("Sofa seat (head)").transform;
+        sofaSeat.SetParent(sofa, false);
+        sofaSeat.localPosition = new Vector3(-0.53f, 1.15f, 0.08f);
+        sofaSeat.localEulerAngles = new Vector3(0f, 180f, 0f);
 
         var table = Group("Coffee table", new Vector3(-1.1f, 0f, 0.5f));
         Box("Top", table, new Vector3(0f, 0.42f, 0f), new Vector3(0.7f, 0.05f, 1.2f), "#7a4a2c");
         Box("Shelf", table, new Vector3(0f, 0.2f, 0f), new Vector3(0.6f, 0.03f, 1.1f), "#6a3f25");
         foreach (var p in new[] { new Vector2(-0.28f, -0.53f), new Vector2(0.28f, -0.53f), new Vector2(-0.28f, 0.53f), new Vector2(0.28f, 0.53f) })
             Cyl("Leg", table, new Vector3(p.x, 0.2f, p.y), 0.025f, 0.4f, "#3a2a20");
-        Cyl("Mug", table, new Vector3(0.1f, 0.5f, -0.25f), 0.045f, 0.1f, "#f4ece0");
-        Box("Book", table, new Vector3(-0.05f, 0.46f, 0.2f), new Vector3(0.26f, 0.04f, 0.36f), "#c8553d", new Vector3(0f, 20f, 0f), false);
         Box("Book 2", table, new Vector3(0.2f, 0.22f, 0.2f), new Vector3(0.22f, 0.04f, 0.3f), "#2d6a8e", default, false);
 
         // Floor lamp you can switch on and off by looking at the shade.
@@ -303,6 +386,7 @@ public class VRRoomBuilder : MonoBehaviour
         camGo.AddComponent<AudioListener>();
         camGo.AddComponent<HeadTracker>();
         camGo.AddComponent<GazePointer>();
+        head = camGo.transform;
         return rig;
     }
 
@@ -316,6 +400,8 @@ public class VRRoomBuilder : MonoBehaviour
             new Vector3(0.6f, 0.015f, 2.9f),
             new Vector3(2.6f, 0.015f, -0.9f),
             new Vector3(-2.4f, 0.015f, 2.8f),
+            new Vector3(-1.75f, 0.015f, -3.1f),  // by the door and the light switch
+            new Vector3(0.05f, 0.015f, -0.75f),  // by the radio and the sofa
         };
         for (int i = 0; i < spots.Length; i++)
         {
@@ -323,8 +409,238 @@ public class VRRoomBuilder : MonoBehaviour
             var tp = pad.AddComponent<TeleportPad>();
             tp.rig = rig;
             pad.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+            pad.GetComponent<Collider>().isTrigger = true; // thrown things roll over it
             if (i == 0) tp.SetAvailable(false);
         }
+    }
+
+    void Outdoor(GameObject go) => outdoor.Add(go.GetComponent<Renderer>());
+
+    // ---------- hallway behind the door ----------
+    void BuildHallway()
+    {
+        var h = Group("Hallway", new Vector3(-2.2f, 0f, -5.1f));
+        var floor = Prim(PrimitiveType.Cube, "Hall floor", h, new Vector3(0f, -0.05f, 0f), new Vector3(1.8f, 0.1f, 2.1f), RoomMaterials.Lit(Color.white, 0.35f));
+        var fm = floor.GetComponent<Renderer>().sharedMaterial;
+        fm.mainTexture = PlankTexture();
+        fm.mainTextureScale = new Vector2(0.6f, 0.6f);
+        Box("Hall ceiling", h, new Vector3(0f, 2.65f, 0f), new Vector3(1.8f, 0.1f, 2.1f), "#f4ece0");
+        Box("Hall wall L", h, new Vector3(-0.95f, 1.3f, 0f), new Vector3(0.1f, 2.7f, 2.1f), "#e3d2bd");
+        Box("Hall wall R", h, new Vector3(0.95f, 1.3f, 0f), new Vector3(0.1f, 2.7f, 2.1f), "#e3d2bd");
+        Box("Hall end", h, new Vector3(0f, 1.3f, -1.1f), new Vector3(1.9f, 2.7f, 0.1f), "#c98f6b");
+        Box("Hall frame", h, new Vector3(0f, 1.5f, -1.04f), new Vector3(0.5f, 0.65f, 0.03f), "#2a2420");
+        Box("Hall picture", h, new Vector3(0f, 1.5f, -1.02f), new Vector3(0.42f, 0.57f, 0.01f), "#3f7d4f", default, false);
+        Box("Shoe rack", h, new Vector3(0.65f, 0.2f, -0.4f), new Vector3(0.3f, 0.4f, 0.8f), "#6a432f");
+        Box("Shoes", h, new Vector3(0.65f, 0.45f, -0.55f), new Vector3(0.12f, 0.08f, 0.26f), "#c8553d", default, false);
+        var rack = Group("Coat stand", new Vector3(-2.8f, 0f, -5.8f));
+        Cyl("Stand", rack, new Vector3(0f, 0.9f, 0f), 0.025f, 1.8f, "#3a2a20");
+        Cyl("Stand foot", rack, new Vector3(0f, 0.02f, 0f), 0.2f, 0.04f, "#3a2a20");
+        Prim(PrimitiveType.Capsule, "Coat", rack, new Vector3(0.12f, 1.25f, 0f), new Vector3(0.32f, 0.45f, 0.22f), RoomMaterials.Lit(C("#2d6a8e")), default, false);
+        PointLight("Hall light", h, new Vector3(0f, 2.4f, 0f), "#ffd9a0", 0.6f, 4f);
+    }
+
+    // ---------- window that opens, with curtains ----------
+    void BuildWindow()
+    {
+        const string frame = "#f8f3ea";
+        var glass = RoomMaterials.Transparent(new Color(0.8f, 0.92f, 1f, 0.12f));
+        // Fixed upper panes.
+        Prim(PrimitiveType.Cube, "Upper glass", root, new Vector3(0f, 2.2f, 4.02f), new Vector3(3.4f, 0.6f, 0.01f), glass, default, true);
+
+        // The lower panes slide up as one sash.
+        var sash = Group("Window sash", new Vector3(0f, 0f, 3.95f));
+        Box("Sash bottom", sash, new Vector3(0f, 0.87f, 0f), new Vector3(3.4f, 0.06f, 0.05f), frame);
+        Box("Sash top", sash, new Vector3(0f, 1.86f, 0f), new Vector3(3.4f, 0.05f, 0.05f), frame);
+        Box("Sash middle", sash, new Vector3(0f, 1.36f, 0f), new Vector3(0.04f, 1f, 0.05f), frame);
+        Prim(PrimitiveType.Cube, "Lower glass", sash, new Vector3(0f, 1.36f, 0f), new Vector3(3.36f, 0.96f, 0.01f), glass, default, true);
+        var handle = Box("Window handle", sash, new Vector3(0.45f, 0.93f, -0.05f), new Vector3(0.16f, 0.03f, 0.05f), "#c9a55a");
+        handle.GetComponent<Renderer>().sharedMaterial.SetFloat("_Glossiness", 0.8f);
+        // A bigger, invisible grab area around the handle, so it's easy to pinch.
+        var grab = Prim(PrimitiveType.Cube, "Handle grab area", sash, new Vector3(0.45f, 0.93f, -0.07f), new Vector3(0.3f, 0.14f, 0.14f), RoomMaterials.Lit(Color.black));
+        grab.GetComponent<Renderer>().enabled = false;
+        grab.GetComponent<Collider>().isTrigger = true;
+        window = sash.gameObject.AddComponent<WindowOpener>();
+        window.sash = sash;
+
+        // Curtain rod and two curtains that move in the breeze when the window is open.
+        Cyl("Curtain rod", root, new Vector3(0f, 2.68f, 3.86f), 0.02f, 4.4f, "#3a2a20", new Vector3(0f, 0f, 90f));
+        var curtains = new Transform[2];
+        for (int i = 0; i < 2; i++)
+        {
+            float x = i == 0 ? -1.95f : 1.95f;
+            var pivot = Group("Curtain " + (i + 1), new Vector3(x, 2.66f, 3.84f));
+            for (int f = 0; f < 4; f++) // folds
+                Box("Fold", pivot, new Vector3(-0.21f + f * 0.14f, -1.25f, (f % 2) * 0.03f), new Vector3(0.15f, 2.5f, 0.03f), f % 2 == 0 ? "#8e3b46" : "#7d3340", default, false);
+            curtains[i] = pivot;
+        }
+        window.curtains = curtains;
+    }
+
+    // ---------- radio on a side table next to the sofa ----------
+    void BuildRadio()
+    {
+        var t = Group("Side table", new Vector3(0.9f, 0f, -1.0f));
+        Box("Table top", t, new Vector3(0f, 0.53f, 0f), new Vector3(0.46f, 0.04f, 0.46f), "#7a4a2c");
+        foreach (var p in new[] { new Vector2(-0.19f, -0.19f), new Vector2(0.19f, -0.19f), new Vector2(-0.19f, 0.19f), new Vector2(0.19f, 0.19f) })
+            Cyl("Leg", t, new Vector3(p.x, 0.26f, p.y), 0.02f, 0.52f, "#3a2a20");
+
+        var r = Group("Radio", new Vector3(0.9f, 0.55f, -1.0f), -42f);
+        var body = Box("Radio body", r, new Vector3(0f, 0.09f, 0f), new Vector3(0.32f, 0.18f, 0.12f), "#6b3f2a");
+        body.GetComponent<Renderer>().sharedMaterial.SetFloat("_Glossiness", 0.55f);
+        Box("Speaker grille", r, new Vector3(-0.07f, 0.09f, 0.061f), new Vector3(0.14f, 0.13f, 0.005f), "#cdb894", default, false);
+        for (int i = 0; i < 5; i++)
+            Box("Grille line", r, new Vector3(-0.07f, 0.04f + i * 0.025f, 0.0645f), new Vector3(0.13f, 0.004f, 0.002f), "#8c7a5c", default, false);
+        var dial = Prim(PrimitiveType.Cube, "Dial light", r, new Vector3(0.08f, 0.125f, 0.0615f), new Vector3(0.12f, 0.04f, 0.004f),
+            RoomMaterials.Emissive(C("#3a2a1a"), Color.black), default, false);
+        Cyl("Knob", r, new Vector3(0.08f, 0.055f, 0.065f), 0.018f, 0.02f, "#2a2420", new Vector3(90f, 0f, 0f));
+        Cyl("Antenna", r, new Vector3(0.12f, 0.3f, -0.03f), 0.004f, 0.3f, "#c0c0c0", new Vector3(0f, 0f, -20f));
+        var radio = body.AddComponent<Radio>();
+        radio.dialLight = dial.GetComponent<Renderer>();
+        radio.display = RoomMaterials.Text(r, "OFF", new Vector3(0.08f, 0.125f, 0.065f), 0.016f, C("#ffcf8a"));
+        radio.display.transform.localEulerAngles = new Vector3(0f, 180f, 0f);
+        string[] cols = { "#c8553d", "#e8ddc9", "#e8ddc9", "#e8ddc9" };
+        var kinds = new[] { RadioButton.Kind.Power, RadioButton.Kind.Next, RadioButton.Kind.VolumeDown, RadioButton.Kind.VolumeUp };
+        for (int i = 0; i < 4; i++)
+        {
+            var b = Prim(PrimitiveType.Cylinder, "Radio button", r, new Vector3(0.02f + i * 0.04f, 0.186f, 0.01f), new Vector3(0.026f, 0.006f, 0.026f), RoomMaterials.Lit(C(cols[i])), default, true);
+            var rb = b.AddComponent<RadioButton>();
+            rb.kind = kinds[i];
+            rb.radio = radio;
+        }
+        var labels = RoomMaterials.Text(r, "ON  NEXT  -  +", new Vector3(0.08f, 0.19f, 0.045f), 0.008f, C("#2a2420"));
+        labels.transform.localEulerAngles = new Vector3(90f, 180f, 0f);
+    }
+
+    // ---------- things you can pick up and throw ----------
+    GameObject Throwable(GameObject go, float mass, PhysicsMat bounce = null)
+    {
+        go.transform.SetParent(root, true);
+        var rb = go.AddComponent<Rigidbody>();
+        rb.mass = mass;
+        if (bounce != null) go.GetComponent<Collider>().sharedMaterial = bounce;
+        go.AddComponent<Grabbable>();
+        return go;
+    }
+
+    void BuildThrowables()
+    {
+        var sofa = root.Find("Sofa");
+        var table = root.Find("Coffee table");
+        Throwable(Box("Pillow 1", sofa, new Vector3(-0.7f, 0.72f, 0.22f), new Vector3(0.4f, 0.4f, 0.12f), "#e0a43a", new Vector3(15f, -10f, 0f)), 0.4f);
+        Throwable(Box("Pillow 2", sofa, new Vector3(0.75f, 0.72f, 0.22f), new Vector3(0.4f, 0.4f, 0.12f), "#e8ddc9", new Vector3(15f, 10f, 0f)), 0.4f);
+        Throwable(Cyl("Mug", table, new Vector3(0.1f, 0.505f, -0.25f), 0.045f, 0.1f, "#f4ece0", default, true), 0.3f);
+        Throwable(Box("Book", table, new Vector3(-0.05f, 0.465f, 0.2f), new Vector3(0.26f, 0.04f, 0.36f), "#c8553d", new Vector3(0f, 20f, 0f)), 0.5f);
+
+        var bouncy = new PhysicsMat { bounciness = 0.75f, dynamicFriction = 0.4f, staticFriction = 0.4f, bounceCombine = PhysicsMatCombine.Maximum };
+        var ball = Throwable(Ball("Ball", root, new Vector3(-0.3f, 0.11f, -0.9f), 0.11f, "#d94a3a", true), 0.25f, bouncy);
+        Prim(PrimitiveType.Sphere, "Ball stripe", ball.transform, Vector3.zero, new Vector3(1.01f, 0.25f, 1.01f), RoomMaterials.Lit(C("#f8f3ea")), default, false);
+        string[] blockCols = { "#2d6a8e", "#e0a43a", "#3f7d4f", "#c8553d" };
+        Vector3[] blockPos = { new Vector3(-0.75f, 0.04f, -0.95f), new Vector3(-0.66f, 0.04f, -0.95f), new Vector3(-0.705f, 0.12f, -0.95f), new Vector3(-0.85f, 0.04f, -0.75f) };
+        for (int i = 0; i < 4; i++)
+            Throwable(Box("Toy block", root, blockPos[i], Vector3.one * 0.08f, blockCols[i]), 0.15f);
+    }
+
+    // ---------- the new player: real walking, hands, menu ----------
+    void BuildNewPlayer(bool ar, bool phone)
+    {
+        var rigGo = new GameObject("Player");
+        rigGo.SetActive(false);
+        rigGo.transform.position = new Vector3(0f, 0f, -2.5f);
+        var offset = new GameObject("Camera Offset");
+        offset.transform.SetParent(rigGo.transform, false);
+
+        var camGo = new GameObject("Main Camera");
+        camGo.tag = "MainCamera";
+        camGo.transform.SetParent(offset.transform, false);
+        var cam = camGo.AddComponent<Camera>();
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = C("#1b1410");
+        cam.nearClipPlane = 0.03f;
+        cam.farClipPlane = 60f;
+        cam.fieldOfView = 70f;
+        camGo.AddComponent<AudioListener>();
+        camGo.AddComponent<TrackedHead>();
+        var gaze = camGo.AddComponent<GazePointer>();
+        gaze.fuseOnlyPadsAndMenu = ar;
+        camGo.AddComponent<Footsteps>().rig = rigGo.transform;
+        head = camGo.transform;
+
+        if (ar) ArSystem.Create(rigGo, offset, cam);
+        var space = rigGo.AddComponent<PlaySpace>();
+        space.head = camGo.transform;
+        space.arMode = ar;
+        space.startPosition = new Vector3(0f, 0f, -2.5f);
+        space.startYaw = 0f;
+        rigGo.SetActive(true);
+
+        StereoRenderer stereo = null;
+        if (phone)
+        {
+            stereo = camGo.AddComponent<StereoRenderer>();
+            Application.targetFrameRate = 60;
+            QualitySettings.vSyncCount = 0;
+        }
+
+        var handsGo = new GameObject("Hands");
+        var tracking = handsGo.AddComponent<HandTracking>();
+        tracking.Init(rigGo.transform);
+        foreach (var hand in tracking.Both)
+        {
+            var hg = new GameObject(hand.isRight ? "Right hand" : "Left hand");
+            hg.transform.SetParent(handsGo.transform, false);
+            hg.AddComponent<HandVisual>().hand = hand;
+            hg.AddComponent<HandInteractor>().hand = hand;
+        }
+
+        var menu = new GameObject("Menu").AddComponent<HandMenu>();
+        menu.head = camGo.transform;
+        menu.sofaSeat = sofaSeat;
+        menu.stereo = stereo;
+    }
+
+    // ---------- weather, day and night ----------
+    void BuildWeather()
+    {
+        var go = new GameObject("Weather");
+        go.transform.SetParent(root, false);
+        var w = go.AddComponent<Weather>();
+        w.sun = sunLight;
+        w.sky = skyRend;
+        w.sunDisc = sunDiscRend;
+        w.moon = moon;
+        w.stars = stars;
+        w.outdoorTinted = outdoor.ToArray();
+        w.window = window;
+        w.rain = Weather.MakeRain(go.transform, new Vector3(0f, 7f, 8.7f));
+
+        w.rainSound = Snd(go.transform, "Rain sound", new Vector3(0f, 1.6f, 4.3f), 0.7f);
+        w.ambience = Snd(go.transform, "Outside sound", new Vector3(0f, 1.8f, 4.4f), 0.8f);
+        w.thunderSound = Snd(go.transform, "Thunder", new Vector3(0f, 5f, 12f), 0.3f);
+        w.thunderSound.loop = false;
+    }
+
+    static AudioSource Snd(Transform parent, string name, Vector3 pos, float blend)
+    {
+        var g = new GameObject(name);
+        g.transform.SetParent(parent, false);
+        g.transform.position = pos;
+        var a = ProceduralAudio.Source(g, true, 0.5f, true);
+        a.spatialBlend = blend;
+        a.maxDistance = 14f;
+        a.minDistance = 1.5f;
+        return a;
+    }
+
+    void BuildCat()
+    {
+        var go = new GameObject("Cat");
+        go.transform.SetParent(root, false);
+        go.transform.position = new Vector3(-1.9f, 0f, -0.9f);
+        go.transform.rotation = Quaternion.Euler(0f, 60f, 0f);
+        var cat = go.AddComponent<Cat>();
+        cat.player = head ? head : Camera.main ? Camera.main.transform : null;
+        cat.sofaSeat = new Vector3(0.85f, 0.53f, 0.5f);
+        cat.sofaFront = new Vector3(0.2f, 0f, 0.5f);
     }
 
     static Texture2D PlankTexture()

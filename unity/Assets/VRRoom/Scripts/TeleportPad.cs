@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>A glowing circle on the floor. Look at it to walk there.</summary>
+/// <summary>A glowing circle on the floor. Look at it to jump there (for places beyond your real free space).</summary>
 public class TeleportPad : MonoBehaviour, IGazeTarget
 {
     public CameraRig rig;
@@ -43,6 +43,7 @@ public class TeleportPad : MonoBehaviour, IGazeTarget
     {
         foreach (var p in all) p.SetAvailable(true);
         SetAvailable(false);
-        rig.MoveTo(transform.position);
+        if (PlaySpace.Instance) PlaySpace.Instance.TeleportTo(transform.position);
+        else if (rig) rig.MoveTo(transform.position);
     }
 }

@@ -1,7 +1,7 @@
 using UnityEngine;
 
-/// <summary>Look at it to switch a light (and its glow, flames and sound) on or off.</summary>
-public class Switchable : MonoBehaviour, IGazeTarget
+/// <summary>Look at it, or touch it with your finger, to switch a light (and its glow, flames and sound) on or off.</summary>
+public class Switchable : MonoBehaviour, IGazeTarget, IPokeable
 {
     public Light targetLight;
     public GameObject[] glowObjects;
@@ -24,7 +24,10 @@ public class Switchable : MonoBehaviour, IGazeTarget
     {
         isOn = !isOn;
         Apply();
+        ProceduralAudio.PlayAt(ProceduralAudio.Click(), transform.position, 0.5f);
     }
+
+    public void OnPoke(Vector3 point) => OnGazeClick();
 
     void Apply()
     {

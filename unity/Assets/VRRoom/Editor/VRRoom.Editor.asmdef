@@ -2,7 +2,9 @@
     "name": "VRRoom.Editor",
     "rootNamespace": "",
     "references": [
-        "VRRoom"
+        "VRRoom",
+        "Unity.XR.Management",
+        "Unity.XR.Management.Editor"
     ],
     "includePlatforms": [
         "Editor"
@@ -13,6 +15,17 @@
     "precompiledReferences": [],
     "autoReferenced": true,
     "defineConstraints": [],
-    "versionDefines": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.xr.management",
+            "expression": "4.0.0",
+            "define": "VRROOM_XRMGMT"
+        },
+        {
+            "name": "com.unity.xr.arcore",
+            "expression": "6.0.0",
+            "define": "VRROOM_ARCORE"
+        }
+    ],
     "noEngineReferences": false
 }

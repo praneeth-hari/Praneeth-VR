@@ -70,6 +70,56 @@ You only copy one folder, `Assets/VRRoom`. A menu inside Unity does the rest of 
 | The app shows one flat picture, not two | Tick **Cardboard XR Plugin** in XR Plug-in Management (Android tab) and build again |
 | The build fails | Copy the **first red error** from the Console and send it to Claude |
 
+## Version 2: real walking, 3D hands and a living room
+
+Version 2 uses the phone's **back camera** (Google ARCore) instead of the Cardboard plugin:
+
+- **Real walking**: walk around your real 2 × 2 m space and you move in the room. It uses your real floor height, so crouching and sitting work too
+- **Safety grid**: blue grid walls appear when you get near the edge of your free space. If you step outside it, you see your **real room through the camera**
+- **Realistic 3D hands**: hold your hands in front of the headset and they appear in VR, with fingers, knuckles and nails
+- **Hand actions**: touch the lamp, the fire or the **light switch by the door**. **Push the door** open to the hallway. **Pinch the window handle and pull up** to open the window (the curtains move and you hear outside). **Pinch to pick things up** (pillows, mug, book, ball, toy blocks) and let go while moving to **throw** them
+- **Hand menu**: turn your **left palm towards your face** and press the buttons with your right index finger. It has radio, next song, rain, day/evening/night, sit on sofa, re-centre, grid, real room view, lens shape and reset objects. Without hands: **double-tap** the headset button
+- **Radio** on the side table, with 3 songs made in code. Add your own MP3s: connect the phone to the PC and copy them to `Android/data/com.praneeth.cozyvrroom/files/Music`
+- **Rain** with thunder, and **day, evening and night** with a sunset, moon and stars, birds by day and crickets at night
+- **A pet cat**: she wanders around, comes to say hello, naps on the sofa, swishes her tail to the music and **purrs when you stroke her** with your real hand
+- **Footsteps** on the wooden floor (softer on the rug)
+- **Real sitting**: sit on a real chair or sofa, open the menu and choose **Sit on sofa**, and the virtual sofa lines up under you
+
+### Update your project (one time)
+
+1. Download the newest ZIP from GitHub (**Code → Download ZIP**) and unzip it.
+2. Close Unity. Copy these into your project's `Assets` folder, and say **Replace** when Windows asks:
+   - everything inside `unity/Assets/VRRoom/Scripts`, into the folder where your scripts are now (for example `Assets/Scripts`)
+   - everything inside `unity/Assets/VRRoom/Editor`, into the folder where `VRRoomSetup.cs` is now (for example `Assets/Editor`)
+   - the folder `unity/Assets/VRRoom/Shaders`, into `Assets` (so you get `Assets/Shaders`)
+   - the file `unity/Assets/Plugins/Android/HandBridge.java`, into `Assets/Plugins/Android` (next to `mainTemplate.gradle`)
+3. Open the project in Unity and run **VR Room → 4. Add real walking + hands (ARCore)**.
+   The first time, it installs ARCore support and Unity reloads. **Run it again.** The second time it:
+   - switches XR Plug-in Management (Android) from Cardboard to **ARCore**
+   - adds the MediaPipe hand-tracking library to Gradle
+   - downloads the hand model (8 MB) into `Assets/StreamingAssets`
+   - makes the lens and see-through materials
+4. **VR Room → 2. Build APK** and install it on the phone like before.
+
+**Try it in Unity first:** press ▶ Play. Hold the right mouse button to look around, **W A S D** to walk and **M** for the menu.
+**R** switches rain, **N** changes the time of day and **P** switches the radio.
+
+### Using it
+
+1. Open the headset's **sliding camera cover**. The camera needs to see your room.
+2. Stand in the **middle of your free space**, put the headset on and **look around slowly** until it says *Ready!*
+3. Walk around. To go further than your real space, look at a glowing floor circle (it jumps you there, and your free space moves with you).
+4. If the picture looks bent or doubled, open the menu and press **Lens** until the room looks straight.
+5. If your hands are on the wrong side, press **Hands** in the menu to swap them.
+
+| Problem | Fix |
+|---|---|
+| It keeps saying "Look around slowly" | Open the camera cover, turn on a light and look at a part of the room with things in it (not a blank wall) |
+| The view drifts or jumps | Same as above: ARCore needs light and detail. Fast head turns are fine; it fixes itself in a moment |
+| No hands | Hands need light too. Hold them about 30–60 cm in front of the headset. Check that `HandBridge.java` and the hand model were found by setup step 4 |
+| Build error about "Duplicate class" | Send Claude the first red error from the Console |
+| The room is too high or too low | Stand up straight and look at the floor for a few seconds: it measures your real floor |
+
 ## How the code is organised
 
 | File | What it does |
@@ -79,5 +129,16 @@ You only copy one folder, `Assets/VRRoom`. A menu inside Unity does the rest of 
 | `Scripts/GazePointer.cs` | The dot in the middle of your view: look to select, wait or press to click |
 | `Scripts/TeleportPad.cs`, `CameraRig.cs` | Floor circles and smooth movement |
 | `Scripts/Switchable.cs`, `Flicker.cs`, `FireSound.cs` | Lamp and fire switches, flickering firelight, generated fire sound |
-| `Scripts/CardboardSession.cs` | Cardboard buttons: QR scan, quit, re-centre |
+| `Scripts/CardboardSession.cs` | Cardboard buttons: QR scan, quit, re-centre (version 1) |
+| `Scripts/ArSystem.cs` | Starts ARCore, finds your real floor, gives camera pictures to the hands and the real-room view |
+| `Scripts/TrackedHead.cs` | Head tracking: ARCore position plus fast gyroscope turning |
+| `Scripts/StereoRenderer.cs` | The two eye pictures with lens correction (Lens button in the menu) |
+| `Scripts/PlaySpace.cs` | Real walking, safety grid, teleporting, sitting on the sofa, real-room view |
+| `Scripts/HandTracking.cs`, `Plugins/Android/HandBridge.java` | Finds your hands in the camera picture (Google MediaPipe) and places them in 3D |
+| `Scripts/HandVisual.cs`, `HandInteractor.cs` | The 3D hands, and touching, pinching, throwing and petting |
+| `Scripts/HandMenu.cs`, `MenuButton.cs` | The menu on your left hand |
+| `Scripts/Grabbable.cs`, `DoorSwing.cs`, `WindowOpener.cs`, `LightSwitch.cs` | Things your hands use |
+| `Scripts/Radio.cs`, `RadioButton.cs`, `Weather.cs`, `Cat.cs`, `Footsteps.cs` | Radio, rain and day/night, the cat, footsteps |
+| `Scripts/ProceduralAudio.cs` | Every sound and song, made in code |
+| `Shaders/` | Lens correction and see-through materials |
 | `Editor/VRRoomSetup.cs` | The **VR Room** menu: setup, build APK, build and run |
