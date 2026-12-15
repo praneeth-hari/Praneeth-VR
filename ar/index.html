@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Furniture in your room (AR)</title>
+<meta name="claude:search" content="An augmented-reality page for an Android phone: point the camera at your real floor and tap to place life-size virtual furniture such as a sofa, armchair, coffee table, floor lamp, plant, bookshelf or a cat. Rotate, undo and clear placed items. Like an AR furniture preview app, built with A-Frame and WebXR hit-test.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#1b1410;color:#fbefe1;font:16px/1.5 system-ui,sans-serif}
+button{font:600 15px system-ui,sans-serif;min-height:44px;border:0;border-radius:22px;cursor:pointer}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#start{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:#1b1410}
+#start>div{max-width:440px}
+#start h1{font-size:34px;line-height:1.05;margin:0 0 12px}
+#start ol{padding-left:20px;margin:0 0 20px}
+#start li{margin-bottom:6px}
+#go{font-size:17px;padding:0 28px;min-height:50px;background:#ff8a3d;color:#1b1410}
+#go:disabled{opacity:.45;cursor:default}
+#msg{margin-top:14px;color:#ffcf9f;font-size:15px}
+#start a{color:#ffb27a}
+#ui{display:none;position:fixed;inset:0;pointer-events:none}
+#ui.on{display:block}
+#top,#tray{pointer-events:auto;position:absolute;left:0;right:0;display:flex;gap:8px;padding:12px;overflow-x:auto}
+#top{top:0;justify-content:space-between}
+#top div{display:flex;gap:8px}
+#top button{padding:0 16px;background:rgba(20,14,10,.72);color:#fff;backdrop-filter:blur(6px)}
+#tray{bottom:0;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+#tray button{flex:none;padding:0 18px;background:rgba(20,14,10,.72);color:#fff;backdrop-filter:blur(6px)}
+#tray button[aria-pressed=true]{background:#ff8a3d;color:#1b1410}
+#hint{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);width:min(320px,86vw);text-align:center;padding:10px 14px;border-radius:14px;background:rgba(20,14,10,.7);font-size:15px}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/aframe@1.7.1/dist/aframe-v1.7.1.min.js"></script>
+<script>
+{
+let shTex;
+const shadowTex=()=>{if(shTex)return shTex;const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
+  const gr=g.createRadialGradient(64,64,4,64,64,64);gr.addColorStop(0,'rgba(0,0,0,.5)');gr.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=gr;g.fillRect(0,0,128,128);return shTex=new THREE.CanvasTexture(c)};
+
+// Soft fake shadow under each object so it sits on the real floor
+AFRAME.registerComponent('soft-shadow',{schema:{w:{default:1},d:{default:1}},init(){
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(this.data.w*1.35,this.data.d*1.35),new THREE.MeshBasicMaterial({map:shadowTex(),transparent:true,depthWrite:false}));
+  m.rotation.x=-Math.PI/2;m.position.y=0.003;this.el.object3D.add(m);
+}});
+
+// Books along the shelves (shelf width runs along x)
+AFRAME.registerComponent('books',{init(){
+  const cols=['#b23a48','#2d6a8e','#e0a43a','#3f7d4f','#6b4c9a','#e8ddc9','#1f3b4d','#c8553d'];
+  for(const s of [0.33,0.93,1.53]){let x=-0.7;while(x<0.62){
+    if(Math.random()<.12){x+=0.12;continue}
+    const w=0.035+Math.random()*0.05,h=0.26+Math.random()*0.16,b=document.createElement('a-box');
+    b.setAttribute('width',w);b.setAttribute('depth',0.2);b.setAttribute('height',h);b.setAttribute('color',cols[Math.floor(Math.random()*cols.length)]);
+    b.setAttribute('position',`${x+w/2} ${s+h/2} 0`);this.el.appendChild(b);x+=w+0.004;}}
+}});
+}
+</script>
+</head>
+<body>
+<div id="start"><div>
+  <h1>Furniture in your real room</h1>
+  <ol>
+    <li>Tap <b>Start AR</b> and allow the camera.</li>
+    <li>Point the phone at the floor and move it slowly until a white ring appears.</li>
+    <li>Pick an item at the bottom, then tap the screen to place it, life size.</li>
+    <li>Walk around it. Use <b>Rotate</b>, <b>Undo</b> and <b>Clear</b> at the top.</li>
+  </ol>
+  <button id="go" type="button" disabled>Checking your phone…</button>
+  <p id="msg" role="status"></p>
+  <p><a href="../">← Back to the VR room</a></p>
+</div></div>
+
+<div id="ui">
+  <div id="top">
+    <div><button id="exit" type="button">Exit</button></div>
+    <div><button id="rot" type="button">Rotate</button><button id="undo" type="button">Undo</button><button id="clear" type="button">Clear</button></div>
+  </div>
+  <div id="hint">Move your phone slowly over the floor…</div>
+  <div id="tray"></div>
+</div>
+
+<a-scene id="scene" placer xr-mode-ui="enabled:false" renderer="antialias:true;colorManagement:true"
+  webxr="requiredFeatures:hit-test,local-floor;optionalFeatures:dom-overlay;overlayElement:#ui"
+  loading-screen="dotsColor:#ff8a3d;backgroundColor:#1b1410">
+  <a-entity light="type:hemisphere;color:#fff8ee;groundColor:#6b5a4a;intensity:1.1"></a-entity>
+  <a-entity light="type:directional;color:#fff;intensity:0.9" position="1 3 1.5"></a-entity>
+  <a-ring id="reticle" rotation="-90 0 0" radius-inner="0.09" radius-outer="0.12" material="shader:flat;color:#fff" visible="false"></a-ring>
+  <a-entity id="ghost" visible="false"></a-entity>
+  <a-entity id="placed"></a-entity>
+</a-scene>
+
+<script>
+{
+const M={
+  sofa:{n:'Sofa',w:2.4,d:1,h:`
+    <a-box position="0 0.22 0" width="2.2" height="0.3" depth="0.9" color="#2f5d73"></a-box>
+    <a-box position="-0.53 0.45 -0.03" width="1.03" height="0.16" depth="0.8" color="#3b7390"></a-box>
+    <a-box position="0.53 0.45 -0.03" width="1.03" height="0.16" depth="0.8" color="#3b7390"></a-box>
+    <a-box position="0 0.72 0.38" width="2.2" height="0.7" depth="0.2" color="#2f5d73"></a-box>
+    <a-box position="-1.15 0.45 0" width="0.2" height="0.6" depth="0.9" color="#2f5d73"></a-box>
+    <a-box position="1.15 0.45 0" width="0.2" height="0.6" depth="0.9" color="#2f5d73"></a-box>
+    <a-box position="-0.7 0.72 0.22" rotation="-15 10 0" width="0.4" height="0.4" depth="0.12" color="#e0a43a"></a-box>
+    <a-box position="0.75 0.72 0.22" rotation="-15 -10 0" width="0.4" height="0.4" depth="0.12" color="#e8ddc9"></a-box>
+    <a-cylinder position="-1 0.04 -0.35" radius="0.03" height="0.08" color="#3a2a20"></a-cylinder>
+    <a-cylinder position="1 0.04 -0.35" radius="0.03" height="0.08" color="#3a2a20"></a-cylinder>
+    <a-cylinder position="-1 0.04 0.35" radius="0.03" height="0.08" color="#3a2a20"></a-cylinder>
+    <a-cylinder position="1 0.04 0.35" radius="0.03" height="0.08" color="#3a2a20"></a-cylinder>`},
+  armchair:{n:'Armchair',w:1,d:0.9,h:`
+    <a-box position="0 0.25 0" width="0.85" height="0.34" depth="0.8" color="#c8553d"></a-box>
+    <a-box position="0 0.7 0.33" width="0.85" height="0.7" depth="0.16" color="#c8553d"></a-box>
+    <a-box position="-0.45 0.45 0" width="0.14" height="0.5" depth="0.8" color="#a9432f"></a-box>
+    <a-box position="0.45 0.45 0" width="0.14" height="0.5" depth="0.8" color="#a9432f"></a-box>`},
+  table:{n:'Coffee table',w:1.2,d:0.7,h:`
+    <a-box position="0 0.42 0" width="1.2" height="0.05" depth="0.7" color="#7a4a2c"></a-box>
+    <a-box position="0 0.2 0" width="1.1" height="0.03" depth="0.6" color="#6a3f25"></a-box>
+    <a-cylinder position="-0.53 0.2 -0.28" radius="0.025" height="0.4" color="#3a2a20"></a-cylinder>
+    <a-cylinder position="0.53 0.2 -0.28" radius="0.025" height="0.4" color="#3a2a20"></a-cylinder>
+    <a-cylinder position="-0.53 0.2 0.28" radius="0.025" height="0.4" color="#3a2a20"></a-cylinder>
+    <a-cylinder position="0.53 0.2 0.28" radius="0.025" height="0.4" color="#3a2a20"></a-cylinder>
+    <a-cylinder position="-0.25 0.5 -0.1" radius="0.045" height="0.1" color="#f4ece0"></a-cylinder>
+    <a-box position="0.2 0.46 0.05" rotation="0 20 0" width="0.36" height="0.04" depth="0.26" color="#c8553d"></a-box>`},
+  lamp:{n:'Floor lamp',w:0.5,d:0.5,h:`
+    <a-cylinder position="0 0.02 0" radius="0.18" height="0.04" color="#2a2420"></a-cylinder>
+    <a-cylinder position="0 0.8 0" radius="0.018" height="1.6" color="#2a2420"></a-cylinder>
+    <a-cone position="0 1.65 0" radius-bottom="0.28" radius-top="0.16" height="0.32" open-ended="true" material="color:#f7d79a;side:double;emissive:#f7c36a;emissiveIntensity:0.7"></a-cone>
+    <a-sphere position="0 1.6 0" radius="0.06" material="shader:flat;color:#fff6d8"></a-sphere>`},
+  plant:{n:'Plant',w:0.8,d:0.8,h:`
+    <a-cylinder position="0 0.22 0" radius="0.22" radius-top="0.26" height="0.44" color="#e8ddc9"></a-cylinder>
+    <a-sphere position="0 0.85 0" radius="0.38" color="#3f7d4f"></a-sphere>
+    <a-sphere position="0.2 1.15 0.1" radius="0.26" color="#4f9a5c"></a-sphere>
+    <a-sphere position="-0.18 1.05 -0.05" radius="0.24" color="#356c43"></a-sphere>`},
+  shelf:{n:'Bookshelf',w:1.6,d:0.4,h:`
+    <a-box position="-0.75 1.05 0" width="0.04" height="2.1" depth="0.34" color="#5b3a29"></a-box>
+    <a-box position="0.75 1.05 0" width="0.04" height="2.1" depth="0.34" color="#5b3a29"></a-box>
+    <a-box position="0 1.05 0.16" width="1.5" height="2.1" depth="0.02" color="#3a2a20"></a-box>
+    <a-box position="0 0.3 0" width="1.5" height="0.04" depth="0.34" color="#6a432f"></a-box>
+    <a-box position="0 0.9 0" width="1.5" height="0.04" depth="0.34" color="#6a432f"></a-box>
+    <a-box position="0 1.5 0" width="1.5" height="0.04" depth="0.34" color="#6a432f"></a-box>
+    <a-box position="0 2.1 0" width="1.54" height="0.04" depth="0.34" color="#6a432f"></a-box>
+    <a-entity position="0 0.02 0" books></a-entity>`},
+  cat:{n:'Cat',w:0.5,d:0.35,h:`
+    <a-sphere position="0 0.14 0.03" radius="0.13" scale="1 0.9 1.4" color="#e07a2e"></a-sphere>
+    <a-sphere position="0 0.28 -0.14" radius="0.09" color="#e07a2e"></a-sphere>
+    <a-cone position="-0.05 0.37 -0.14" radius-bottom="0.035" height="0.07" color="#c9631f"></a-cone>
+    <a-cone position="0.05 0.37 -0.14" radius-bottom="0.035" height="0.07" color="#c9631f"></a-cone>
+    <a-sphere position="-0.032 0.3 -0.222" radius="0.014" color="#1b1410"></a-sphere>
+    <a-sphere position="0.032 0.3 -0.222" radius="0.014" color="#1b1410"></a-sphere>
+    <a-sphere position="0 0.27 -0.228" radius="0.01" color="#f29aa0"></a-sphere>
+    <a-cylinder position="0.08 0.12 0.24" rotation="55 0 -20" radius="0.022" height="0.3" color="#c9631f"></a-cylinder>`}
+};
+
+const $=id=>document.getElementById(id);
+const scene=$('scene'),reticle=$('reticle'),ghost=$('ghost'),placed=$('placed'),hint=$('hint'),go=$('go'),msg=$('msg');
+let cur='sofa',ok=false;const pos=new THREE.Vector3(),cam=new THREE.Vector3(),stack=[];
+
+const build=(el,k)=>{const m=M[k];el.innerHTML=`<a-entity soft-shadow="w:${m.w};d:${m.d}"></a-entity>`+m.h};
+const pick=k=>{cur=k;build(ghost,k);ghost.dataset.faded='';
+  for(const b of $('tray').children)b.setAttribute('aria-pressed',b.dataset.k===k)};
+$('tray').innerHTML=Object.entries(M).map(([k,m])=>`<button type="button" data-k="${k}" aria-pressed="false">${m.n}</button>`).join('');
+$('tray').addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(b.dataset.k)});
+for(const id of ['top','tray'])$(id).addEventListener('beforexrselect',e=>e.preventDefault());
+
+const yawTo=()=>{const c=scene.renderer.xr.isPresenting?scene.renderer.xr.getCamera():scene.camera;c.getWorldPosition(cam);
+  return Math.atan2(cam.x-pos.x,cam.z-pos.z)+Math.PI};
+
+AFRAME.registerComponent('placer',{
+  init(){
+    this.el.addEventListener('enter-vr',async()=>{
+      if(!this.el.is('ar-mode'))return;
+      $('start').style.display='none';$('ui').classList.add('on');hint.style.display='block';
+      const s=this.el.renderer.xr.getSession();
+      try{this.src=await s.requestHitTestSource({space:await s.requestReferenceSpace('viewer')})}catch(e){hint.textContent='This phone could not start floor detection.'}
+      s.addEventListener('select',()=>this.place());
+      pick(cur);
+    });
+    this.el.addEventListener('exit-vr',()=>{this.src=null;$('ui').classList.remove('on');$('start').style.display='grid';reticle.object3D.visible=false;ghost.object3D.visible=false});
+  },
+  place(){
+    if(!ok)return;
+    const e=document.createElement('a-entity');build(e,cur);
+    e.object3D.position.copy(pos);e.object3D.rotation.y=yawTo();
+    placed.appendChild(e);stack.push(e);
+  },
+  tick(){
+    const sc=this.el;if(!this.src||!sc.frame)return;
+    const ref=sc.renderer.xr.getReferenceSpace(),hits=sc.frame.getHitTestResults(this.src);
+    const p=hits.length&&hits[0].getPose(ref);
+    if(p){
+      const m=p.transform.matrix;ok=m[5]>0.75;pos.set(m[12],m[13],m[14]);
+      reticle.object3D.visible=true;reticle.object3D.position.copy(pos);
+      reticle.getObject3D('mesh').material.color.set(ok?'#ffffff':'#ff5a4a');
+      ghost.object3D.visible=ok;ghost.object3D.position.copy(pos);ghost.object3D.rotation.y=yawTo();
+      hint.style.display='none';
+    }else{ok=false;reticle.object3D.visible=false;ghost.object3D.visible=false}
+    if(!ghost.dataset.faded&&ghost.object3D.visible){let n=0;
+      ghost.object3D.traverse(o=>{if(o.material&&!o.userData.g){o.material.transparent=true;o.material.opacity*=.5;o.userData.g=1;n++}});
+      if(n>3)ghost.dataset.faded='1'}
+  }
+});
+
+$('undo').addEventListener('click',()=>{const e=stack.pop();e&&e.remove()});
+$('clear').addEventListener('click',()=>{stack.splice(0).forEach(e=>e.remove())});
+$('rot').addEventListener('click',()=>{const e=stack[stack.length-1];if(e)e.object3D.rotation.y+=Math.PI/4});
+$('exit').addEventListener('click',()=>{const s=scene.renderer.xr.getSession();s&&s.end()});
+
+go.addEventListener('click',async()=>{msg.textContent='';
+  try{await scene.enterAR()}catch(e){msg.textContent='AR could not start: '+(e&&e.message||e)}});
+
+(async()=>{
+  let sup=false;
+  try{sup=!!navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar')}catch(e){}
+  if(sup){go.disabled=false;go.textContent='Start AR';return}
+  go.textContent='AR not available here';
+  msg.textContent=window.self!==window.top
+    ?'Open this page directly in Chrome (not inside another app or page) to use AR.'
+    :'AR needs Chrome on Android with "Google Play Services for AR" installed. Install it from the Play Store, then reload this page. If the Play Store says your device is not compatible, this phone cannot run AR in the browser.';
+})();
+}
+</script>
+</body>
+</html>
