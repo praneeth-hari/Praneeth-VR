@@ -1,9 +1,11 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>A glowing circle on the floor. Look at it to walk there.</summary>
 public class TeleportPad : MonoBehaviour, IGazeTarget
 {
     public CameraRig rig;
+    static readonly List<TeleportPad> all = new List<TeleportPad>();
     Renderer rend;
     Collider col;
     Material mat;
@@ -18,6 +20,9 @@ public class TeleportPad : MonoBehaviour, IGazeTarget
         mat = rend.material;
         phase = Random.value * 6f;
     }
+
+    void OnEnable() { all.Add(this); }
+    void OnDisable() { all.Remove(this); }
 
     void Update()
     {
@@ -36,7 +41,7 @@ public class TeleportPad : MonoBehaviour, IGazeTarget
 
     public void OnGazeClick()
     {
-        foreach (var p in FindObjectsByType<TeleportPad>(FindObjectsSortMode.None)) p.SetAvailable(true);
+        foreach (var p in all) p.SetAvailable(true);
         SetAvailable(false);
         rig.MoveTo(transform.position);
     }
