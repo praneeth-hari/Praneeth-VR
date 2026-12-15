@@ -1,0 +1,29 @@
+{
+    "name": "VRRoom",
+    "rootNamespace": "",
+    "references": [
+        "Google.XR.Cardboard",
+        "Unity.InputSystem",
+        "Unity.XR.Management"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.google.xr.cardboard",
+            "expression": "1.0.0",
+            "define": "VRROOM_CARDBOARD"
+        },
+        {
+            "name": "com.unity.inputsystem",
+            "expression": "1.0.0",
+            "define": "VRROOM_INPUTSYSTEM"
+        }
+    ],
+    "noEngineReferences": false
+}
