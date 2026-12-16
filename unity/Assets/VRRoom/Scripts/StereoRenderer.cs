@@ -43,6 +43,24 @@ public class StereoRenderer : MonoBehaviour
     void Start()
     {
         headCam = GetComponent<Camera>();
+        try { Setup(); }
+        catch (System.Exception e)
+        {
+            // Couldn't make the two-eye view: fall back to a normal single view so the screen isn't blank.
+            Debug.LogError($"[VRRoom] Stereo view failed: {e.GetType().Name}: {e.Message}");
+            DebugOverlay.Step("Stereo view FAILED - showing single view");
+            foreach (var c in eyes) if (c) Destroy(c.gameObject);
+            if (finalCam) Destroy(finalCam.gameObject);
+            finalCam = null;
+            headCam.cullingMask = ~0;
+            headCam.clearFlags = CameraClearFlags.SolidColor;
+            headCam.depth = 0;
+            enabled = false;
+        }
+    }
+
+    void Setup()
+    {
         preset = PlayerPrefs.GetInt("vrroom.lens", 0) % Presets.Length;
 
         for (int i = 0; i < 2; i++)
@@ -95,11 +113,12 @@ public class StereoRenderer : MonoBehaviour
             mr.receiveShadows = false;
         }
 
+        Rebuild();
         // The head camera itself draws nothing any more.
         headCam.cullingMask = 0;
         headCam.clearFlags = CameraClearFlags.Nothing;
         headCam.depth = -10;
-        Rebuild();
+        DebugOverlay.Step($"Stereo view ready ({Screen.width}x{Screen.height}, dpi {Screen.dpi:0})");
     }
 
     /// <summary>Switch to the next lens shape (saved for next time).</summary>
@@ -113,6 +132,7 @@ public class StereoRenderer : MonoBehaviour
 
     void Update()
     {
+        if (!finalCam) return;
         if (Screen.width != builtW || Screen.height != builtH) Rebuild();
     }
 

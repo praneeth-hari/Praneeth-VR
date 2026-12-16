@@ -65,9 +65,9 @@ public class HandTracking : MonoBehaviour
 #else
             activity = new AndroidJavaClass("com.unity3d.player.UnityPlayer").GetStatic<AndroidJavaObject>("currentActivity");
 #endif
-            string err = bridge.CallStatic<string>("init", activity, "hand_landmarker.task");
-            ready = string.IsNullOrEmpty(err);
-            Status = ready ? "Hands: ready – hold them in front of the camera" : "Hands: " + err;
+            bridge.CallStatic("startInit", activity, "hand_landmarker.task");
+            Status = "Hands: loading…";
+            loading = true;
         }
         catch (System.Exception e)
         {
@@ -78,6 +78,25 @@ public class HandTracking : MonoBehaviour
         Status = "Hands: only on the phone";
 #endif
         if (ArSystem.Instance) ArSystem.Instance.FrameReady += OnFrame;
+    }
+
+    bool loading;
+    float nextStateCheck;
+
+    void CheckLoading()
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (!loading || bridge == null || Time.unscaledTime < nextStateCheck) return;
+        nextStateCheck = Time.unscaledTime + 0.5f;
+        string st;
+        try { st = bridge.CallStatic<string>("state"); }
+        catch (System.Exception e) { loading = false; Status = "Hands: " + e.Message; return; }
+        if (st == "loading" || st == "idle") return;
+        loading = false;
+        ready = st == "ready";
+        Status = ready ? "Hands: ready – hold them in front of the camera" : "Hands: " + st;
+        DebugOverlay.Step(Status);
+#endif
     }
 
     void OnDestroy()
@@ -109,6 +128,7 @@ public class HandTracking : MonoBehaviour
 
     void Update()
     {
+        CheckLoading();
 #if UNITY_ANDROID && !UNITY_EDITOR
         if (ready && Enabled)
         {

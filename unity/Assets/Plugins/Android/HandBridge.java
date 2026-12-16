@@ -34,7 +34,24 @@ public final class HandBridge {
     private static volatile int inFlight;
     private static long lastTs = -1;
 
+    private static volatile String state = "idle";
+
     private HandBridge() {}
+
+    /** Starts loading in the background, so the app never freezes. Check progress with state(). */
+    public static synchronized void startInit(final Context context, final String modelName) {
+        if (!"idle".equals(state)) return;
+        state = "loading";
+        Thread t = new Thread(() -> {
+            String err = init(context, modelName);
+            state = err.isEmpty() ? "ready" : err;
+        }, "VRRoomHandsInit");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** "loading", "ready", or an error message. */
+    public static String state() { return state; }
 
     /** Loads the model from the app's assets (StreamingAssets). Returns "" when ready, otherwise the error. */
     public static synchronized String init(Context context, String modelName) {
@@ -51,12 +68,8 @@ public final class HandBridge {
             model.put(bytes);
             model.rewind();
 
-            String err = create(context, model, Delegate.GPU);
-            if (err != null) {
-                Log.w(TAG, "GPU failed, using CPU: " + err);
-                model.rewind();
-                err = create(context, model, Delegate.CPU);
-            }
+            // CPU is the safe choice next to ARCore and Unity, which already use the GPU.
+            String err = create(context, model, Delegate.CPU);
             return err == null ? "" : err;
         } catch (Exception e) {
             Log.e(TAG, "init failed", e);

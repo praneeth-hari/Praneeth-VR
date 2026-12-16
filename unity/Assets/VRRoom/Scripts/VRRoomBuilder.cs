@@ -37,15 +37,15 @@ public class VRRoomBuilder : MonoBehaviour
         QualitySettings.antiAliasing = 4;
         QualitySettings.shadowDistance = 12f;
         Screen.sleepTimeout = SleepTimeout.NeverSleep;
-        BuildLighting();
-        BuildShell();
-        BuildHallway();
-        BuildWindowView();
-        BuildWindow();
-        BuildFireplace();
-        BuildFurniture();
-        BuildRadio();
-        BuildThrowables();
+        Run("Lighting", BuildLighting);
+        Run("Walls", BuildShell);
+        Run("Hallway", BuildHallway);
+        Run("Window view", BuildWindowView);
+        Run("Window", BuildWindow);
+        Run("Fireplace", BuildFireplace);
+        Run("Furniture", BuildFurniture);
+        Run("Radio", BuildRadio);
+        Run("Throwables", BuildThrowables);
 
 #if UNITY_EDITOR
         bool newPlayer = true, ar = false, phone = false;
@@ -56,18 +56,31 @@ public class VRRoomBuilder : MonoBehaviour
 #endif
         if (newPlayer)
         {
-            BuildNewPlayer(ar, phone);
-            BuildPads(null);
+            Run("Player", () => BuildNewPlayer(ar, phone));
+            Run("Pads", () => BuildPads(null));
         }
         else
         {
-            var rig = BuildPlayer();
-            BuildPads(rig);
+            CameraRig rig = null;
+            Run("Player", () => rig = BuildPlayer());
+            Run("Pads", () => BuildPads(rig));
             VRInput.CardboardActive = true;
             gameObject.AddComponent<CardboardSession>();
         }
-        BuildWeather();
-        BuildCat();
+        Run("Weather", BuildWeather);
+        Run("Cat", BuildCat);
+        DebugOverlay.Step("Room ready");
+    }
+
+    /// <summary>Build one part of the room; if it fails, report it on screen and carry on with the rest.</summary>
+    static void Run(string name, System.Action build)
+    {
+        try { build(); }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"[VRRoom] {name} failed: {e.GetType().Name}: {e.Message}");
+            DebugOverlay.Step($"{name} FAILED");
+        }
     }
 
     // ---------- helpers ----------
@@ -565,7 +578,12 @@ public class VRRoomBuilder : MonoBehaviour
         camGo.AddComponent<Footsteps>().rig = rigGo.transform;
         head = camGo.transform;
 
-        if (ar) ArSystem.Create(rigGo, offset, cam);
+        DebugOverlay.Step("Camera made");
+        if (ar)
+        {
+            ArSystem.Create(rigGo, offset, cam);
+            DebugOverlay.Step("ARCore parts added");
+        }
         var space = rigGo.AddComponent<PlaySpace>();
         space.head = camGo.transform;
         space.arMode = ar;
@@ -581,6 +599,7 @@ public class VRRoomBuilder : MonoBehaviour
             QualitySettings.vSyncCount = 0;
         }
 
+        DebugOverlay.Step("Player ready");
         var handsGo = new GameObject("Hands");
         var tracking = handsGo.AddComponent<HandTracking>();
         tracking.Init(rigGo.transform);
