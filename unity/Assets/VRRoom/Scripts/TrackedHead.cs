@@ -172,8 +172,8 @@ public class TrackedHead : MonoBehaviour
 
     static bool TryPose(XRDevice d, out Vector3 p, out Quaternion r)
     {
-        bool hp = d.TryGetFeatureValue(CommonUsages.centerEyePosition, out p) || d.TryGetFeatureValue(CommonUsages.colorCameraPosition, out p);
-        bool hr = d.TryGetFeatureValue(CommonUsages.centerEyeRotation, out r) || d.TryGetFeatureValue(CommonUsages.colorCameraRotation, out r);
+        bool hp = d.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyePosition, out p) || d.TryGetFeatureValue(UnityEngine.XR.CommonUsages.colorCameraPosition, out p);
+        bool hr = d.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyeRotation, out r) || d.TryGetFeatureValue(UnityEngine.XR.CommonUsages.colorCameraRotation, out r);
         return hp && hr;
     }
 
