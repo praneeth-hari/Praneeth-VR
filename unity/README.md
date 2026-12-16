@@ -120,6 +120,19 @@ Version 2 uses the phone's **back camera** (Google ARCore) instead of the Cardbo
 | Build error about "Duplicate class" | Send Claude the first red error from the Console |
 | The room is too high or too low | Stand up straight and look at the floor for a few seconds: it measures your real floor |
 
+## Realistic room (optional)
+
+The room is made of simple shapes until you run **VR Room → 5. Make the room realistic**:
+
+1. The first time it installs Unity's **glTFast** package (it opens the furniture files). Unity reloads; run 5 again.
+2. It downloads free CC0 furniture and textures from [polyhaven.com](https://polyhaven.com) (about 30 MB) into
+   `Assets/VRRoom/Resources/Realistic`: a leather sofa, armchair, coffee and side tables, a cube shelf with books,
+   three plants, a painting, a mantel clock, a vase and a wall clock, plus a parquet floor, plaster walls, a brick
+   chimney and a soft checked rug.
+3. Press Play to look around, then **VR Room → 2. Build APK**.
+
+If a file is missing, the room uses the simple shape in its place, so nothing breaks.
+
 ## How the code is organised
 
 | File | What it does |

@@ -45,6 +45,7 @@ public class VRRoomBuilder : MonoBehaviour
         Run("Fireplace", BuildFireplace);
         Run("Furniture", BuildFurniture);
         Run("Radio", BuildRadio);
+        Run("Realistic furniture", MakeRealistic);
         Run("Throwables", BuildThrowables);
 
 #if UNITY_EDITOR
@@ -524,6 +525,152 @@ public class VRRoomBuilder : MonoBehaviour
         labels.transform.localEulerAngles = new Vector3(90f, 180f, 0f);
     }
 
+    // ---------- realistic furniture and surfaces (menu "VR Room > 5.") ----------
+    bool realSofa;
+
+    /// <summary>Removes a group's simple shapes, except the children named in keep.</summary>
+    static void Clear(Transform group, params string[] keep)
+    {
+        for (int i = group.childCount - 1; i >= 0; i--)
+        {
+            var c = group.GetChild(i);
+            if (System.Array.IndexOf(keep, c.name) >= 0) continue;
+            c.gameObject.SetActive(false);
+            Destroy(c.gameObject);
+        }
+    }
+
+    static void Remove(Transform group, params string[] names)
+    {
+        foreach (var n in names)
+        {
+            var c = group.Find(n);
+            if (c) { c.gameObject.SetActive(false); Destroy(c.gameObject); }
+        }
+    }
+
+    /// <summary>Highest point of a placed model, in its parent's space (for putting things on top).</summary>
+    static float Top(GameObject g)
+    {
+        float top = float.MinValue;
+        foreach (var r in g.GetComponentsInChildren<Renderer>()) top = Mathf.Max(top, r.bounds.max.y);
+        return g.transform.parent ? g.transform.parent.InverseTransformPoint(new Vector3(0f, top, 0f)).y : top;
+    }
+
+    void Retexture(Transform t, string tex, float brighten, float texSize, float smooth)
+    {
+        var r = t.GetComponent<Renderer>();
+        if (!r) return;
+        var sc = t.lossyScale;
+        float w = Mathf.Max(sc.x, sc.z);
+        var m = RealisticRoom.Surface(tex, r.sharedMaterial.color * brighten, new Vector2(w / texSize, sc.y / texSize), smooth);
+        if (m) r.sharedMaterial = m;
+    }
+
+    void MakeRealistic()
+    {
+        int done = 0;
+
+        // Floor, walls, ceiling, chimney and rug.
+        var floor = root.Find("Floor");
+        var parquet = RealisticRoom.Surface("herringbone_parquet", Color.white, new Vector2(8f / 3.4f, 8f / 3.4f), 0.4f);
+        if (floor && parquet) { floor.GetComponent<Renderer>().sharedMaterial = parquet; done++; }
+        foreach (var t in root.GetComponentsInChildren<Transform>())
+        {
+            string n = t.name;
+            if (n.StartsWith("Back wall") || n.StartsWith("Left wall") || n.StartsWith("Right wall") || n.StartsWith("Window wall") || n.StartsWith("Hall wall") || n == "Hall end")
+                Retexture(t, "plastered_wall", 1.3f, 2f, 0.1f);
+            else if (n == "Ceiling" || n == "Hall ceiling")
+            {
+                var r = t.GetComponent<Renderer>();
+                var m = RealisticRoom.Surface("plastered_wall", r.sharedMaterial.color * 1.15f, new Vector2(3f, 3f), 0.05f, 0.5f);
+                if (m) r.sharedMaterial = m;
+            }
+        }
+        var fire = root.Find("Fireplace");
+        if (fire)
+        {
+            var breast = fire.Find("Chimney breast");
+            var brick = RealisticRoom.Surface("factory_brick", new Color(1.1f, 1.05f, 1f), new Vector2(1.9f / 1.5f, 1.2f / 1.5f), 0.1f);
+            if (breast && brick) breast.GetComponent<Renderer>().sharedMaterial = brick;
+        }
+        var rug = root.Find("Rug outer");
+        var teddy = RealisticRoom.Surface("curly_teddy_checkered", Color.white, new Vector2(6f, 6f), 0.05f, 1.5f);
+        if (rug && teddy)
+        {
+            rug.GetComponent<Renderer>().sharedMaterial = teddy;
+            Remove(root, "Rug band", "Rug inner");
+        }
+
+        // Sofa (front is local -z): a leather chesterfield.
+        var sofa = root.Find("Sofa");
+        if (sofa && RealisticRoom.Place("sofa_02", sofa, new Vector3(0f, 0f, 0.02f), 0f, new Vector3(2.1f, 0f, 0.95f)))
+        {
+            Clear(sofa, "Sofa seat (head)", "sofa_02");
+            realSofa = true;
+            done++;
+        }
+
+        var table = root.Find("Coffee table");
+        if (table && RealisticRoom.Place("modern_coffee_table_01", table, Vector3.zero, 0f, new Vector3(0.7f, 0f, 1.2f), RealisticRoom.Collide.Mesh, false, 0f))
+        { Clear(table, "modern_coffee_table_01"); done++; }
+
+        var side = root.Find("Side table");
+        if (side && RealisticRoom.Place("side_table_01", side, Vector3.zero, 0f, new Vector3(0f, 0.55f, 0f)))
+        { Clear(side, "side_table_01"); done++; }
+
+        var chair = root.Find("Armchair");
+        if (chair && RealisticRoom.Place("modern_arm_chair_01", chair, Vector3.zero, 0f, new Vector3(0.9f, 0f, 0.95f)))
+        { Clear(chair, "modern_arm_chair_01"); done++; }
+
+        // Bookshelf: a wooden cube shelf (its front is the model's side, hence the turn), books and a little plant on top.
+        var shelf = root.Find("Bookshelf");
+        GameObject cubes = shelf ? RealisticRoom.Place("wooden_display_shelves_01", shelf, Vector3.zero, 0f, new Vector3(1.5f, 2.1f, 0.4f), RealisticRoom.Collide.Mesh, false, -90f) : null;
+        if (cubes)
+        {
+            Clear(shelf, "wooden_display_shelves_01");
+            float top = Top(cubes);
+            RealisticRoom.Place("book_encyclopedia_set_01", shelf, new Vector3(-0.22f, top, 0f), 0f, new Vector3(0.6f, 0f, 0f), RealisticRoom.Collide.Box);
+            RealisticRoom.Place("potted_plant_04", shelf, new Vector3(0.38f, top, 0f), 0f, new Vector3(0f, 0.3f, 0f), RealisticRoom.Collide.Box);
+            done++;
+        }
+
+        var big = root.Find("Big plant");
+        if (big && RealisticRoom.Place("potted_plant_02", big, Vector3.zero, 30f, new Vector3(0f, 1f, 0f), RealisticRoom.Collide.Box)) { Clear(big, "potted_plant_02"); done++; }
+        var tall = root.Find("Tall plant");
+        if (tall && RealisticRoom.Place("potted_plant_01", tall, Vector3.zero, 0f, new Vector3(0f, 1.5f, 0f), RealisticRoom.Collide.Box)) { Clear(tall, "potted_plant_01"); done++; }
+
+        // Fireplace: an oil painting above, a mantel clock and a vase on the mantel (the fireplace faces +x).
+        if (fire)
+        {
+            if (RealisticRoom.Place("fancy_picture_frame_01", fire, new Vector3(-0.22f, 2.15f, 0f), 0f, new Vector3(0f, 0.8f, 1.2f), RealisticRoom.Collide.None, true, 90f))
+                Remove(fire, "Painting frame", "Painting", "Painted sun", "Painted mountain");
+            if (RealisticRoom.Place("mantel_clock_01", fire, new Vector3(0.05f, 1.28f, 0f), 0f, new Vector3(0f, 0f, 0.38f), RealisticRoom.Collide.Box, false, 90f))
+                done++;
+            if (RealisticRoom.Place("ceramic_vase_01", fire, new Vector3(0.05f, 1.28f, -0.7f), 0f, new Vector3(0f, 0.3f, 0f), RealisticRoom.Collide.Box))
+                Remove(fire, "Vase", "Jar");
+        }
+
+        // A clock on the right wall, facing into the room.
+        RealisticRoom.Place("wall_clock", root, new Vector3(3.97f, 2.05f, 1.3f), 0f, new Vector3(0f, 0.36f, 0.36f), RealisticRoom.Collide.None, true, -90f);
+
+        if (done > 0)
+        {
+            // Shiny things (leather, glass, varnish) reflect the room.
+            var probe = new GameObject("Room reflections").AddComponent<ReflectionProbe>();
+            probe.transform.SetParent(root, false);
+            probe.transform.localPosition = new Vector3(0f, 1.4f, 0f);
+            probe.size = new Vector3(8f, 3f, 8f);
+            probe.boxProjection = true;
+            probe.mode = ReflectionProbeMode.Realtime;
+            probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
+            probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.NoTimeSlicing;
+            probe.resolution = 128;
+            DebugOverlay.Step($"Realistic room: {done} parts");
+        }
+        else DebugOverlay.Step("Simple room (run 'VR Room > 5.' for the realistic one)");
+    }
+
     // ---------- things you can pick up and throw ----------
     GameObject Throwable(GameObject go, float mass, PhysicsMat bounce = null)
     {
@@ -539,8 +686,12 @@ public class VRRoomBuilder : MonoBehaviour
     {
         var sofa = root.Find("Sofa");
         var table = root.Find("Coffee table");
-        Throwable(Box("Pillow 1", sofa, new Vector3(-0.7f, 0.72f, 0.22f), new Vector3(0.4f, 0.4f, 0.12f), "#e0a43a", new Vector3(15f, -10f, 0f)), 0.4f);
-        Throwable(Box("Pillow 2", sofa, new Vector3(0.75f, 0.72f, 0.22f), new Vector3(0.4f, 0.4f, 0.12f), "#e8ddc9", new Vector3(15f, 10f, 0f)), 0.4f);
+        // On the realistic sofa the cushions start a little further forward, so they settle on the seat.
+        float pz = realSofa ? 0.1f : 0.22f, py = realSofa ? 0.78f : 0.72f;
+        var p1 = Throwable(Box("Pillow 1", sofa, new Vector3(-0.7f, py, pz), new Vector3(0.4f, 0.4f, 0.12f), "#e0a43a", new Vector3(15f, -10f, 0f)), 0.4f);
+        var p2 = Throwable(Box("Pillow 2", sofa, new Vector3(0.75f, py, pz), new Vector3(0.4f, 0.4f, 0.12f), "#e8ddc9", new Vector3(15f, 10f, 0f)), 0.4f);
+        var fabric = RealisticRoom.Surface("curly_teddy_checkered", Color.white, Vector2.one, 0.05f, 1.5f);
+        if (fabric) { p1.GetComponent<Renderer>().sharedMaterial = fabric; p2.GetComponent<Renderer>().sharedMaterial = fabric; }
         Throwable(Cyl("Mug", table, new Vector3(0.1f, 0.505f, -0.25f), 0.045f, 0.1f, "#f4ece0", default, true), 0.3f);
         Throwable(Box("Book", table, new Vector3(-0.05f, 0.465f, 0.2f), new Vector3(0.26f, 0.04f, 0.36f), "#c8553d", new Vector3(0f, 20f, 0f)), 0.5f);
 

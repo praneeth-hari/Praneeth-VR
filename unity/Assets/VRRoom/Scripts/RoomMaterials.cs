@@ -7,7 +7,7 @@ using UnityEngine;
 /// </summary>
 public static class RoomMaterials
 {
-    static Material lit, emissive, glow, transparent;
+    static Material lit, emissive, glow, transparent, litTextured;
 
     static Material Template(ref Material cache, string name, string fallbackShader)
     {
@@ -38,6 +38,22 @@ public static class RoomMaterials
     {
         var m = new Material(Template(ref lit, "Lit", "Standard")) { color = c };
         if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
+        return m;
+    }
+
+    /// <summary>A lit material with a picture and a bump (normal) map, e.g. a wood floor. Uses the "LitTextured" template.</summary>
+    public static Material Textured(Texture2D albedo, Texture2D normal, Color tint, Vector2 tiling, float smoothness = 0.2f, float bump = 1f)
+    {
+        var m = new Material(Template(ref litTextured, "LitTextured", "Standard")) { color = tint, mainTexture = albedo };
+        m.mainTextureScale = tiling;
+        if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
+        if (normal && m.HasProperty("_BumpMap"))
+        {
+            m.SetTexture("_BumpMap", normal);
+            m.SetFloat("_BumpScale", bump);
+            m.EnableKeyword("_NORMALMAP");
+        }
+        else m.DisableKeyword("_NORMALMAP");
         return m;
     }
 
