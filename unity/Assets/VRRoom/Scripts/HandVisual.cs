@@ -6,7 +6,7 @@ using UnityEngine;
 /// </summary>
 public class HandVisual : MonoBehaviour
 {
-    public HandTracking.Hand hand;
+    [System.NonSerialized] public HandTracking.Hand hand;
     public Color skin = new Color(0.87f, 0.66f, 0.53f);
 
     // Finger segments: joint pairs, with a radius for each.

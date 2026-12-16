@@ -10,7 +10,7 @@ using UnityEngine;
 /// </summary>
 public class HandInteractor : MonoBehaviour
 {
-    public HandTracking.Hand hand;
+    [System.NonSerialized] public HandTracking.Hand hand;
 
     readonly Collider[] hits = new Collider[16];
     readonly Dictionary<IPokeable, float> touching = new Dictionary<IPokeable, float>();
