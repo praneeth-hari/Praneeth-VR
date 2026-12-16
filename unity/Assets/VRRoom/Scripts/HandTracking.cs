@@ -32,6 +32,9 @@ public class HandTracking : MonoBehaviour
     public bool Enabled = true;
     public bool SwapHands;
     public string Status { get; private set; } = "Hands: starting…";
+    // Counters for the on-screen check: pictures sent, answers back, hands found, hands placed in the room.
+    int sent, answers, found, placed, tooFar;
+    public string Stats => $"sent {sent}  answers {answers}  found {found}  placed {placed}  too far {tooFar}";
 
     Transform space; // the AR origin (rig): ARCore space → room
     readonly Dictionary<long, ArSystem.Frame> pending = new Dictionary<long, ArSystem.Frame>();
@@ -118,6 +121,7 @@ public class HandTracking : MonoBehaviour
         long ts = f.timestampMs - baseTs;
         bool accepted = bridge.CallStatic<bool>("submit", sendBuf, f.width, f.height, ts);
         if (!accepted) return;
+        sent++;
         // Keep a copy of the frame's pose and lens data for when the answer comes back.
         var keep = new ArSystem.Frame { width = f.width, height = f.height, timestampMs = ts, camPos = f.camPos, camRot = f.camRot, focal = f.focal, principal = f.principal };
         pending[ts] = keep;
@@ -154,6 +158,8 @@ public class HandTracking : MonoBehaviour
     {
         long ts = (long)Mathf.Round(res[0]);
         int count = (int)res[1];
+        answers++;
+        found += count;
         if (!pending.TryGetValue(ts, out var f)) return;
         const int stride = 2 + 63 + 63;
         bool gotL = false, gotR = false;
@@ -184,7 +190,8 @@ public class HandTracking : MonoBehaviour
             if (px < 2f || real < 0.01f) continue;
             depth = Mathf.Min(depth, f.focal.x * real / px);
         }
-        if (depth == float.MaxValue || depth > 1.5f) return;
+        if (depth == float.MaxValue || depth > 1.5f) { tooFar++; return; }
+        placed++;
         depth = Mathf.Max(depth, 0.12f);
 
         // Wrist position in front of the camera, then every joint relative to the wrist.

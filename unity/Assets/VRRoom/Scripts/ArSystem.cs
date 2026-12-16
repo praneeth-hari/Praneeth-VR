@@ -34,6 +34,8 @@ public class ArSystem : MonoBehaviour
     public bool Tracking { get; private set; }
     public string Status { get; private set; } = "Starting camera…";
     public int framesPerSecond = 20;
+    /// <summary>How many camera pictures were taken for the hand finder (for the on-screen check).</summary>
+    public int FramesGrabbed { get; private set; }
 
     float nextFrame, nextPlaneCheck;
     Frame frame = new Frame();
@@ -189,6 +191,7 @@ public class ArSystem : MonoBehaviour
                 camTex.LoadRawTextureData(buffer);
                 camTex.Apply(false);
             }
+            FramesGrabbed++;
             FrameReady?.Invoke(f);
         }
     }

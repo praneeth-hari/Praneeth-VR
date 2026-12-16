@@ -111,7 +111,13 @@ public class DebugOverlay : MonoBehaviour
         var sb = new System.Text.StringBuilder();
         sb.Append("VR Room  ").Append(Application.version).Append("   cams: ").Append(Camera.allCamerasCount)
           .Append("   fps: ").Append(Mathf.RoundToInt(1f / Mathf.Max(0.001f, Time.smoothDeltaTime))).Append('\n');
-        if (ArSystem.Instance) sb.Append("AR: ").Append(ArSystem.Instance.Status).Append('\n');
+        if (ArSystem.Instance) sb.Append("AR: ").Append(ArSystem.Instance.Status).Append("   camera frames: ").Append(ArSystem.Instance.FramesGrabbed).Append('\n');
+        if (HandTracking.Instance)
+        {
+            var ht = HandTracking.Instance;
+            sb.Append(ht.Status).Append('\n').Append("Hands: ").Append(ht.Stats)
+              .Append("   L ").Append(ht.Left.visible ? "seen" : "-").Append("  R ").Append(ht.Right.visible ? "seen" : "-").Append('\n');
+        }
         lock (gate)
         {
             foreach (var s in steps) sb.Append(s).Append('\n');
