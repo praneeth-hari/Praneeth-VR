@@ -104,6 +104,8 @@ public static class VRRoomSetup
     static void Build(bool run)
     {
         if (!File.Exists(ScenePath)) { EditorUtility.DisplayDialog("VR Room", "Run 'VR Room > 1. Set up project for Android VR' first.", "OK"); return; }
+        string handProblem = HandBridgeCheck.Prepare();
+        if (handProblem != null && !EditorUtility.DisplayDialog("VR Room", handProblem, "Build anyway", "Cancel")) return;
         Directory.CreateDirectory("Builds");
         var opts = new BuildPlayerOptions
         {
