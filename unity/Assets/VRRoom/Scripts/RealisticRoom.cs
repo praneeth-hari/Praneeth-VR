@@ -43,7 +43,7 @@ public static class RealisticRoom
     /// and is turned by <paramref name="turn"/> so its front faces local -z, the way this room's furniture faces.
     /// </summary>
     public static GameObject Place(string id, Transform parent, Vector3 localPos, float localYaw, Vector3 size,
-        Collide collide = Collide.Mesh, bool hang = false, float turn = 180f)
+        Collide collide = Collide.Mesh, bool hang = false, float turn = 180f, float shine = 0.25f)
     {
         var prefab = Prefab(id);
         if (!prefab) return null;
@@ -53,6 +53,12 @@ public static class RealisticRoom
         model.transform.localRotation = Quaternion.Euler(0f, turn, 0f);
         var rends = model.GetComponentsInChildren<Renderer>();
         if (rends.Length == 0) { Object.Destroy(holder.gameObject); return null; }
+        foreach (var r in rends)
+        {
+            var mats = r.sharedMaterials;
+            for (int i = 0; i < mats.Length; i++) mats[i] = Convert(mats[i], shine);
+            r.sharedMaterials = mats;
+        }
         Bounds b = rends[0].bounds;
         foreach (var r in rends) b.Encapsulate(r.bounds);
 
@@ -88,6 +94,26 @@ public static class RealisticRoom
         holder.localPosition = localPos;
         holder.localRotation = Quaternion.Euler(0f, localYaw, 0f);
         return holder.gameObject;
+    }
+
+    static readonly Dictionary<Material, Material> converted = new Dictionary<Material, Material>();
+
+    /// <summary>
+    /// Swaps a model's own material for the room's Standard material (same picture and bumps, a fixed shine).
+    /// It lights and reflects like the rest of the room and works the same on the phone. See-through and
+    /// cut-out materials (leaves, clock glass) keep their own material.
+    /// </summary>
+    static Material Convert(Material src, float shine)
+    {
+        if (!src || src.renderQueue >= 2450 || src.IsKeywordEnabled("_ALPHATEST_ON") || src.IsKeywordEnabled("_ALPHABLEND_ON")) return src;
+        if (converted.TryGetValue(src, out var done)) return done;
+        var albedo = (src.HasProperty("baseColorTexture") ? src.GetTexture("baseColorTexture") : src.mainTexture) as Texture2D;
+        var normal = (src.HasProperty("normalTexture") ? src.GetTexture("normalTexture") : null) as Texture2D;
+        var tint = src.HasProperty("baseColorFactor") ? src.GetColor("baseColorFactor") : Color.white;
+        var m = RoomMaterials.Textured(albedo, normal, tint, Vector2.one, shine, 1f);
+        m.name = src.name;
+        converted[src] = m;
+        return m;
     }
 
     /// <summary>

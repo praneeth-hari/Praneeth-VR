@@ -604,7 +604,7 @@ public class VRRoomBuilder : MonoBehaviour
 
         // Sofa (front is local -z): a leather chesterfield.
         var sofa = root.Find("Sofa");
-        if (sofa && RealisticRoom.Place("sofa_02", sofa, new Vector3(0f, 0f, 0.02f), 0f, new Vector3(2.1f, 0f, 0.95f)))
+        if (sofa && RealisticRoom.Place("sofa_02", sofa, new Vector3(0f, 0f, 0.02f), 0f, new Vector3(2.1f, 0f, 0.95f), shine: 0.4f))
         {
             Clear(sofa, "Sofa seat (head)", "sofa_02");
             realSofa = true;
@@ -612,7 +612,7 @@ public class VRRoomBuilder : MonoBehaviour
         }
 
         var table = root.Find("Coffee table");
-        if (table && RealisticRoom.Place("modern_coffee_table_01", table, Vector3.zero, 0f, new Vector3(0.7f, 0f, 1.2f), RealisticRoom.Collide.Mesh, false, 0f))
+        if (table && RealisticRoom.Place("modern_coffee_table_01", table, Vector3.zero, 0f, new Vector3(0.7f, 0f, 1.2f), RealisticRoom.Collide.Mesh, false, 0f, 0.2f))
         { Clear(table, "modern_coffee_table_01"); done++; }
 
         var side = root.Find("Side table");
@@ -620,7 +620,7 @@ public class VRRoomBuilder : MonoBehaviour
         { Clear(side, "side_table_01"); done++; }
 
         var chair = root.Find("Armchair");
-        if (chair && RealisticRoom.Place("modern_arm_chair_01", chair, Vector3.zero, 0f, new Vector3(0.9f, 0f, 0.95f)))
+        if (chair && RealisticRoom.Place("modern_arm_chair_01", chair, Vector3.zero, 0f, new Vector3(0.9f, 0f, 0.95f), shine: 0.35f))
         { Clear(chair, "modern_arm_chair_01"); done++; }
 
         // Bookshelf: a wooden cube shelf (its front is the model's side, hence the turn), books and a little plant on top.
@@ -647,7 +647,7 @@ public class VRRoomBuilder : MonoBehaviour
                 Remove(fire, "Painting frame", "Painting", "Painted sun", "Painted mountain");
             if (RealisticRoom.Place("mantel_clock_01", fire, new Vector3(0.05f, 1.28f, 0f), 0f, new Vector3(0f, 0f, 0.38f), RealisticRoom.Collide.Box, false, 90f))
                 done++;
-            if (RealisticRoom.Place("ceramic_vase_01", fire, new Vector3(0.05f, 1.28f, -0.7f), 0f, new Vector3(0f, 0.3f, 0f), RealisticRoom.Collide.Box))
+            if (RealisticRoom.Place("ceramic_vase_01", fire, new Vector3(0.05f, 1.28f, -0.7f), 0f, new Vector3(0f, 0.3f, 0f), RealisticRoom.Collide.Box, shine: 0.6f))
                 Remove(fire, "Vase", "Jar");
         }
 
@@ -671,6 +671,29 @@ public class VRRoomBuilder : MonoBehaviour
         else DebugOverlay.Step("Simple room (run 'VR Room > 5.' for the realistic one)");
     }
 
+    /// <summary>Lays a cushion on the real sofa's seat (found by looking straight down onto it), resting until touched.</summary>
+    static void SitOnSeat(Transform cushion, Transform sofa)
+    {
+        Physics.SyncTransforms();
+        var lp = cushion.localPosition;
+        Vector3 from = sofa.TransformPoint(new Vector3(lp.x, 2f, -0.08f));
+        var col = cushion.GetComponent<Collider>();
+        if (col) col.enabled = false;
+        foreach (var hit in Physics.RaycastAll(from, Vector3.down, 2.5f))
+        {
+            if (!hit.collider.transform.IsChildOf(sofa)) continue;
+            // Leaning back a little against the backrest.
+            cushion.position = hit.point + Vector3.up * 0.2f + sofa.TransformDirection(Vector3.forward) * 0.12f;
+            cushion.rotation = sofa.rotation * Quaternion.Euler(18f, lp.x < 0f ? -8f : 8f, 0f);
+            break;
+        }
+        if (col) col.enabled = true;
+        var rb = cushion.GetComponent<Rigidbody>();
+        if (rb) rb.Sleep();
+        var g = cushion.GetComponent<Grabbable>();
+        if (g) g.SetHome();
+    }
+
     // ---------- things you can pick up and throw ----------
     GameObject Throwable(GameObject go, float mass, PhysicsMat bounce = null)
     {
@@ -692,6 +715,7 @@ public class VRRoomBuilder : MonoBehaviour
         var p2 = Throwable(Box("Pillow 2", sofa, new Vector3(0.75f, py, pz), new Vector3(0.4f, 0.4f, 0.12f), "#e8ddc9", new Vector3(15f, 10f, 0f)), 0.4f);
         var fabric = RealisticRoom.Surface("curly_teddy_checkered", Color.white, Vector2.one, 0.05f, 1.5f);
         if (fabric) { p1.GetComponent<Renderer>().sharedMaterial = fabric; p2.GetComponent<Renderer>().sharedMaterial = fabric; }
+        if (realSofa) { SitOnSeat(p1.transform, sofa); SitOnSeat(p2.transform, sofa); }
         Throwable(Cyl("Mug", table, new Vector3(0.1f, 0.505f, -0.25f), 0.045f, 0.1f, "#f4ece0", default, true), 0.3f);
         Throwable(Box("Book", table, new Vector3(-0.05f, 0.465f, 0.2f), new Vector3(0.26f, 0.04f, 0.36f), "#c8553d", new Vector3(0f, 20f, 0f)), 0.5f);
 

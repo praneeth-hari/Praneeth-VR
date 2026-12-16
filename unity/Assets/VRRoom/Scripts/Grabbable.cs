@@ -55,6 +55,13 @@ public class Grabbable : MonoBehaviour, IGazeTarget
 #endif
     }
 
+    /// <summary>Makes the current spot the one it goes back to (e.g. after being placed on the sofa).</summary>
+    public void SetHome()
+    {
+        homePos = transform.position;
+        homeRot = transform.rotation;
+    }
+
     public void ResetHome()
     {
         IsHeld = false;
