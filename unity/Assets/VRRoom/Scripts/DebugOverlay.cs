@@ -117,6 +117,7 @@ public class DebugOverlay : MonoBehaviour
             var ht = HandTracking.Instance;
             sb.Append(ht.Status).Append('\n').Append("Hands: ").Append(ht.Stats)
               .Append("   L ").Append(ht.Left.visible ? "seen" : "-").Append("  R ").Append(ht.Right.visible ? "seen" : "-").Append('\n');
+            if (HandLatency.HasData) sb.Append(HandLatency.Summary(HandTracking.SmoothingRate)).Append('\n');
         }
         lock (gate)
         {

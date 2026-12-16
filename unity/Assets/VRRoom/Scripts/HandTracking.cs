@@ -31,6 +31,8 @@ public class HandTracking : MonoBehaviour
     Hand[] both;
     public bool Enabled = true;
     public bool SwapHands;
+    /// <summary>How quickly the shown joints follow new results (per second). Higher = less lag, more jitter.</summary>
+    public const float SmoothingRate = 18f;
     public string Status { get; private set; } = "Hands: starting…";
     // Counters for the on-screen check: pictures sent, answers back, hands found, hands placed in the room.
     int sent, answers, found, placed, tooFar;
@@ -120,10 +122,11 @@ public class HandTracking : MonoBehaviour
         if (baseTs < 0) baseTs = f.timestampMs - 1;
         long ts = f.timestampMs - baseTs;
         bool accepted = bridge.CallStatic<bool>("submit", sendBuf, f.width, f.height, ts);
-        if (!accepted) return;
+        if (!accepted) { HandLatency.Busy(); return; }
         sent++;
         // Keep a copy of the frame's pose and lens data for when the answer comes back.
-        var keep = new ArSystem.Frame { width = f.width, height = f.height, timestampMs = ts, camPos = f.camPos, camRot = f.camRot, focal = f.focal, principal = f.principal };
+        var keep = new ArSystem.Frame { width = f.width, height = f.height, timestampMs = ts, camPos = f.camPos, camRot = f.camRot, focal = f.focal, principal = f.principal,
+                                     grabTime = f.grabTime, grabMs = f.grabMs, cameraAgeMs = f.cameraAgeMs, submitTime = Time.realtimeSinceStartupAsDouble };
         pending[ts] = keep;
         pendingOrder.Enqueue(ts);
         while (pendingOrder.Count > 12) pending.Remove(pendingOrder.Dequeue());
@@ -133,6 +136,7 @@ public class HandTracking : MonoBehaviour
     void Update()
     {
         CheckLoading();
+        HandLatency.Tick(Time.realtimeSinceStartupAsDouble);
 #if UNITY_ANDROID && !UNITY_EDITOR
         if (ready && Enabled)
         {
@@ -146,7 +150,7 @@ public class HandTracking : MonoBehaviour
             if (!Enabled || now - h.lastSeen > 0.35f) { h.visible = false; h.hasTarget = false; h.pinching = false; continue; }
             if (!h.hasTarget) continue;
             // Smooth the joints: quick when moving fast, steady when still.
-            float k = Mathf.Clamp01(Time.deltaTime * 18f);
+            float k = Mathf.Clamp01(Time.deltaTime * SmoothingRate);
             for (int i = 0; i < 21; i++) h.joints[i] = h.visible ? Vector3.Lerp(h.joints[i], h.target[i], k) : h.target[i];
             h.visible = true;
             Derive(h);
@@ -161,6 +165,7 @@ public class HandTracking : MonoBehaviour
         answers++;
         found += count;
         if (!pending.TryGetValue(ts, out var f)) return;
+        HandLatency.Result(f, count, Time.realtimeSinceStartupAsDouble);
         const int stride = 2 + 63 + 63;
         bool gotL = false, gotR = false;
         for (int hI = 0; hI < count && 2 + (hI + 1) * stride <= res.Length; hI++)
@@ -207,6 +212,7 @@ public class HandTracking : MonoBehaviour
         if (!h.visible) for (int i = 0; i < 21; i++) h.joints[i] = h.target[i];
         h.hasTarget = true;
         h.lastSeen = Time.time;
+        HandLatency.Sample(h.isRight, h.target[0], f.grabTime);
     }
 
     // Picture landmarks are 0..1 across the picture, y downwards.

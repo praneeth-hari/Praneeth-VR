@@ -25,6 +25,9 @@ public class ArSystem : MonoBehaviour
         public Vector3 camPos;        // ARCore space
         public Quaternion camRot;
         public Vector2 focal, principal; // in pixels of this small picture
+        // Timing, for the on-screen delay check (HandLatency).
+        public double grabTime, submitTime;   // Time.realtimeSinceStartupAsDouble
+        public float grabMs, cameraAgeMs = -1f;
     }
 
     public event Action<Frame> FrameReady;
@@ -147,11 +150,13 @@ public class ArSystem : MonoBehaviour
 
     void GrabFrame()
     {
+        double t0 = Time.realtimeSinceStartupAsDouble;
         if (!cameraManager || !cameraManager.TryAcquireLatestCpuImage(out XRCpuImage image)) return;
         using (image)
         {
             long ts = (long)(image.timestamp * 1000.0);
             if (ts <= frame.timestampMs && frame.timestampMs != 0) return;
+            float ageMs = HandLatency.CameraAgeMs(image.timestamp);
 
             // Shrink to about 320 pixels wide: plenty for hands, quick to send.
             int div = Mathf.Max(1, image.width / 320);
@@ -165,9 +170,10 @@ public class ArSystem : MonoBehaviour
             }
             image.Convert(p, buffer);
 
-            var f = new Frame { width = p.outputDimensions.x, height = p.outputDimensions.y, timestampMs = ts };
+            var f = new Frame { width = p.outputDimensions.x, height = p.outputDimensions.y, timestampMs = ts, grabTime = t0, cameraAgeMs = ageMs };
             f.rgba = frame.rgba != null && frame.rgba.Length == size ? frame.rgba : new byte[size];
             buffer.CopyTo(f.rgba);
+            f.grabMs = (float)((Time.realtimeSinceStartupAsDouble - t0) * 1000.0);
             var head = TrackedHead.Instance;
             f.camPos = head ? head.RawArPosition : Vector3.zero;
             f.camRot = head ? head.RawArRotation : Quaternion.identity;
