@@ -38,6 +38,7 @@ public class PlaySpace : MonoBehaviour
     Transform camView;
     Material camViewMat;
     Material fadeMat;
+    Renderer fadeRend;
     float fade, fadeTarget;
     System.Action pendingMove;
     TextMesh message;
@@ -177,6 +178,7 @@ public class PlaySpace : MonoBehaviour
             fadeTarget = 0f;
         }
         if (fadeMat) fadeMat.color = new Color(0f, 0f, 0f, fade);
+        if (fadeRend) fadeRend.enabled = fade > 0.001f; // never leave a black sheet in front of the eyes
     }
 
     // ---------- safety grid and camera view ----------
@@ -240,7 +242,9 @@ public class PlaySpace : MonoBehaviour
         fq.transform.localScale = new Vector3(0.6f, 0.6f, 1f);
         fadeMat = RoomMaterials.Transparent(new Color(0f, 0f, 0f, 0f), true);
         fadeMat.renderQueue = 4200;
-        fq.GetComponent<Renderer>().sharedMaterial = fadeMat;
+        fadeRend = fq.GetComponent<Renderer>();
+        fadeRend.sharedMaterial = fadeMat;
+        fadeRend.enabled = false;
 
         message = RoomMaterials.Text(head, "", new Vector3(0f, -0.12f, 1.1f), 0.045f, new Color(1f, 0.95f, 0.85f), true);
     }

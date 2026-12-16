@@ -57,7 +57,20 @@ public static class RoomMaterials
     /// <summary>See-through colour. With onTop it draws over everything (messages, fades, the camera view).</summary>
     public static Material Transparent(Color c, bool onTop = false)
     {
-        var m = new Material(Template(ref transparent, "Transparent", "VRRoom/Transparent")) { color = c };
+        if (!transparent)
+        {
+            transparent = Resources.Load<Material>("Transparent");
+            if (!transparent)
+            {
+                // Template missing: use a see-through shader that every build includes, never an opaque one.
+                var sh = Shader.Find("VRRoom/Transparent");
+                if (!sh) sh = Shader.Find("Sprites/Default");
+                if (!sh) sh = Shader.Find("UI/Default");
+                transparent = new Material(sh);
+                Debug.LogWarning("VR Room: material template 'Transparent' not found. Run the menu 'VR Room > 4.' again.");
+            }
+        }
+        var m = new Material(transparent) { color = c };
         if (m.HasProperty("_ZTest")) m.SetFloat("_ZTest", onTop ? (float)UnityEngine.Rendering.CompareFunction.Always : (float)UnityEngine.Rendering.CompareFunction.LessEqual);
         m.renderQueue = onTop ? 4000 : 3000;
         return m;

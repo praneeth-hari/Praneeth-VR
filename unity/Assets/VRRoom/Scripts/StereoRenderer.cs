@@ -74,7 +74,14 @@ public class StereoRenderer : MonoBehaviour
         finalCam.allowMSAA = false;
 
         var tmpl = Resources.Load<Material>("Lens");
-        lensMat = tmpl ? tmpl : new Material(Shader.Find("Unlit/Texture"));
+        if (tmpl) lensMat = tmpl;
+        else
+        {
+            var sh = Shader.Find("VRRoom/Lens");
+            if (!sh) sh = Shader.Find("UI/Default");
+            if (!sh) sh = Shader.Find("Sprites/Default");
+            lensMat = new Material(sh);
+        }
         for (int i = 0; i < 2; i++)
         {
             var m = new GameObject(i == 0 ? "Left lens" : "Right lens");
